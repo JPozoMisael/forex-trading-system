@@ -571,6 +571,28 @@ def test_closed_trade_telegram_failure_does_not_stop_the_email():
     assert len(email.html) == 1
 
 
+def test_report_charts_go_to_telegram_as_an_album(monkeypatch):
+    import json
+
+    import telegram_alerts
+    from daily_report import telegram_photos
+
+    photos = telegram_photos({"grafico_EUR_USD": b"a", "tf_EUR_USD": b"b", "grafico_XAU_USD": b"c", "otro": b"d"})
+    assert [c for c, _ in photos] == ["EUR/USD · gráfico principal (lo que ve el modelo)",
+                                      "EUR/USD · temporalidades: diario, 4 horas, 30 y 15 minutos",
+                                      "Oro (XAU/USD) · gráfico principal (lo que ve el modelo)"]
+    calls = []
+
+    class Res:
+        status_code, text = 200, "ok"
+
+    monkeypatch.setattr(telegram_alerts.requests, "post", lambda url, **kw: calls.append((url, kw)) or Res())
+    tg = telegram_alerts.TelegramNotifier(bot_token="1:abc", chat_id="9")
+    assert tg.send_album(photos * 4)  # 12 gráficos: un álbum de 10 y otro de 2
+    assert [u.rsplit("/", 1)[-1] for u, _ in calls] == ["sendMediaGroup", "sendMediaGroup"]
+    assert len(json.loads(calls[0][1]["data"]["media"])) == 10 and len(calls[1][1]["files"]) == 2
+
+
 def test_telegram_photo_long_text_goes_in_a_second_message(monkeypatch):
     import telegram_alerts
 

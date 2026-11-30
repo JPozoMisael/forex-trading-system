@@ -2,7 +2,9 @@
 Cliente de notificaciones y alertas instantáneas para Telegram.
 Formatea mensajes elegantes en Markdown con emojis para señales, ejecuciones, cierres y alertas de riesgo.
 """
-from typing import Optional, Dict, Any
+import json
+from typing import Any, Dict, List, Optional, Tuple
+
 import requests
 
 from shared.config import settings
@@ -12,6 +14,7 @@ log = get_logger(__name__)
 
 MESSAGE_MAX = 4096  # límites de la API de Telegram
 CAPTION_MAX = 1024
+ALBUM_MAX = 10
 
 
 class TelegramNotifier:
@@ -77,6 +80,38 @@ class TelegramNotifier:
             log.error(f"Error enviando el gráfico a Telegram (HTTP {res.status_code}): {res.text}")
             return False
         return self.send_message(text, markdown=False) if caption != text else True
+
+    def send_album(self, photos: List[Tuple[str, bytes]]) -> bool:
+        """
+        Varios gráficos como álbum, cada uno con su pie corto: [(pie, png), ...].
+        Telegram admite ALBUM_MAX fotos por álbum: si hay más, se envían varios.
+        Un álbum de una sola foto va como foto suelta (la API lo exige).
+        """
+        if not photos:
+            return True
+        if not self.is_configured:
+            log.info(f"\n[TELEGRAM SIMULADO: álbum de {len(photos)} gráficos] {[c for c, _ in photos]}\n" + "-" * 40)
+            return True
+        ok = True
+        for i in range(0, len(photos), ALBUM_MAX):
+            chunk = photos[i:i + ALBUM_MAX]
+            if len(chunk) == 1:
+                ok = self.send_photo(chunk[0][1], chunk[0][0]) and ok
+                continue
+            media = [{"type": "photo", "media": f"attach://f{j}", "caption": cap[:CAPTION_MAX]}
+                     for j, (cap, _) in enumerate(chunk)]
+            files = {f"f{j}": (f"grafico{j}.png", png, "image/png") for j, (_, png) in enumerate(chunk)}
+            try:
+                res = requests.post(f"https://api.telegram.org/bot{self.bot_token}/sendMediaGroup",
+                                    data={"chat_id": self.chat_id, "media": json.dumps(media)},
+                                    files=files, timeout=60)
+                if res.status_code != 200:
+                    log.error(f"Error enviando el álbum a Telegram (HTTP {res.status_code}): {res.text}")
+                    ok = False
+            except Exception as e:
+                log.error(f"Excepción al enviar el álbum a Telegram: {e}")
+                ok = False
+        return ok
 
     def send_signal_alert(self, sig: Dict[str, Any]):
         """Notificación cuando el Strategy Engine genera una señal."""

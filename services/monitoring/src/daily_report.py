@@ -957,6 +957,18 @@ def report_images(datas: List[ReportData]) -> Dict[str, bytes]:
     return images
 
 
+def telegram_photos(images: Dict[str, bytes]) -> List[Tuple[str, bytes]]:
+    """Gráficos del reporte para el álbum de Telegram, con un pie que dice qué es cada uno."""
+    out = []
+    for name, png in images.items():
+        kind, _, pair = name.partition("_")
+        if kind == "grafico":
+            out.append((f"{display_name(pair)} · gráfico principal (lo que ve el modelo)", png))
+        elif kind == "tf":
+            out.append((f"{display_name(pair)} · temporalidades: diario, 4 horas, 30 y 15 minutos", png))
+    return out
+
+
 def _load_review(conn, pair: str, gran: str) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Evaluaciones guardadas del modelo y las velas desde la primera. Si la tabla
@@ -1058,6 +1070,11 @@ def send_daily_report(email, telegram, bus, checker, now: Optional[datetime] = N
         telegram.send_message(text.replace("_", "/"))  # "_" rompe el Markdown de Telegram
     except Exception:
         log.exception("No se pudo enviar el reporte por Telegram")
+    try:
+        if hasattr(telegram, "send_album"):
+            telegram.send_album(telegram_photos(images))  # los mismos gráficos del correo
+    except Exception:
+        log.exception("No se pudieron enviar los gráficos del reporte por Telegram")
     if chosen is not None:
         # Después del reporte: los correos de señal y de orden llegan justo detrás
         try:
