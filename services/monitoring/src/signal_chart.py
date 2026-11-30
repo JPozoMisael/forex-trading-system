@@ -375,9 +375,16 @@ para entrenar el ojo: el modelo no los usa para decidir. Lo que sí pesó está 
 
 
 def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = None,
-                       fetch: Optional[Callable] = None) -> bool:
-    """Correo de señal con gráfico; si algo falla, el aviso en texto de siempre."""
-    if not settings.enable_email_signals:
+                       fetch: Optional[Callable] = None, telegram=None) -> bool:
+    """
+    Señal con gráfico por correo y, si se pasa `telegram`, también por Telegram
+    (el gráfico de la señal con la misma explicación; la guía de velas solo va
+    por correo). Si algo falla, el aviso en texto de siempre. Un canal que falla
+    no impide el otro. Devuelve si salió el correo.
+    """
+    want_email = email is not None and settings.enable_email_signals
+    want_tg = telegram is not None and settings.enable_telegram_signals
+    if not (want_email or want_tg):
         return False
     now = now or datetime.now(timezone.utc)
     try:
@@ -396,8 +403,26 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
             except Exception as e:
                 log.warning(f"Señal: no se pudieron bajar velas {g} de {sig['pair']}: {e}")
         subject, html, text, images = build_signal_email(sig, candles, gran, frames)
-        return email.send_html(subject, html, text, images=images)
     except Exception:
-        log.exception("No se pudo armar el correo de la señal; se envía el aviso en texto")
-        email.send_signal_alert(sig)
+        log.exception("No se pudo armar el aviso de la señal; se envía el aviso en texto")
+        for target in ([email] if want_email else []) + ([telegram] if want_tg else []):
+            try:
+                target.send_signal_alert(sig)
+            except Exception:
+                log.exception("No se pudo enviar el aviso en texto de la señal")
         return False
+    sent = False
+    if want_email:
+        try:
+            sent = email.send_html(subject, html, text, images=images)
+        except Exception:
+            log.exception("No se pudo enviar el correo de la señal")
+    if want_tg:
+        try:
+            if "senal" in images:
+                telegram.send_photo(images["senal"], text)
+            else:
+                telegram.send_message(text, markdown=False)
+        except Exception:
+            log.exception("No se pudo enviar la señal por Telegram")
+    return sent

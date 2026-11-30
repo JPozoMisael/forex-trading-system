@@ -243,18 +243,21 @@ def main():
                 log.info(f"Aviso no enviado (repetido, ya hay posición abierta en {data.get('pair')}): {channel}")
                 continue
 
-            # Cada canal de notificación se despacha en su propio try/except:
-            # un fallo en Telegram (p.ej. `confidence` nulo rompiendo el formateo
-            # del mensaje) no debe impedir que el Email para el mismo evento salga,
-            # y viceversa.
+            # Cierres y señales: el gráfico se arma una vez y sale por correo y por
+            # Telegram; cada canal va en su propio try/except dentro de la función.
+            if channel in (settings.channel_orders_closed, settings.channel_signals_new):
+                send = send_trade_report if channel == settings.channel_orders_closed else send_signal_report
+                try:
+                    send(email_notifier, data, telegram=notifier)
+                except Exception as ev_err:
+                    log.error(f"Error despachando alerta con gráfico para canal '{channel}': {ev_err}")
+                continue
+
+            # Resto: cada canal en su propio try/except, así un fallo en Telegram
+            # no impide que el Email para el mismo evento salga, y viceversa.
             for label, target in (("Telegram", notifier), ("Email", email_notifier)):
                 try:
-                    if label == "Email" and channel == settings.channel_orders_closed:
-                        send_trade_report(email_notifier, data)  # con gráfico de la operación
-                    elif label == "Email" and channel == settings.channel_signals_new:
-                        send_signal_report(email_notifier, data)  # con soportes, resistencias y mechas
-                    else:
-                        getattr(target, method)(data)
+                    getattr(target, method)(data)
                 except Exception as ev_err:
                     log.error(f"Error despachando alerta {label} para canal '{channel}': {ev_err}")
 

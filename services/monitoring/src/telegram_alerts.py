@@ -10,6 +10,9 @@ from shared.logger import get_logger
 
 log = get_logger(__name__)
 
+MESSAGE_MAX = 4096  # límites de la API de Telegram
+CAPTION_MAX = 1024
+
 
 class TelegramNotifier:
     def __init__(
@@ -26,8 +29,8 @@ class TelegramNotifier:
         else:
             log.warning("TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID no configurados. Las alertas se registrarán en los logs del contenedor.")
 
-    def send_message(self, text: str) -> bool:
-        """Envía un mensaje de texto formateado en Markdown a Telegram."""
+    def send_message(self, text: str, markdown: bool = True) -> bool:
+        """Envía un mensaje a Telegram. `markdown=False`: texto plano (no se rompe con "_" o "*" del texto)."""
         if not self.is_configured:
             log.info(f"\n[TELEGRAM SIMULADO]\n{text}\n" + "-" * 40)
             return True
@@ -35,10 +38,11 @@ class TelegramNotifier:
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
         payload = {
             "chat_id": self.chat_id,
-            "text": text,
-            "parse_mode": "Markdown",
+            "text": text[:MESSAGE_MAX],
             "disable_web_page_preview": True,
         }
+        if markdown:
+            payload["parse_mode"] = "Markdown"
 
         try:
             res = requests.post(url, json=payload, timeout=8)
@@ -51,6 +55,28 @@ class TelegramNotifier:
         except Exception as e:
             log.error(f"Excepción al conectar con la API de Telegram: {e}")
             return False
+
+    def send_photo(self, png: bytes, text: str) -> bool:
+        """
+        Gráfico con su explicación en texto plano. El pie de una foto admite
+        CAPTION_MAX caracteres: si la explicación es más larga, la foto lleva la
+        primera línea y la explicación completa va en un mensaje justo después.
+        """
+        if not self.is_configured:
+            log.info(f"\n[TELEGRAM SIMULADO: gráfico de {len(png)} bytes]\n{text}\n" + "-" * 40)
+            return True
+        caption = text if len(text) <= CAPTION_MAX else text.split("\n", 1)[0][:CAPTION_MAX]
+        try:
+            res = requests.post(f"https://api.telegram.org/bot{self.bot_token}/sendPhoto",
+                                data={"chat_id": self.chat_id, "caption": caption},
+                                files={"photo": ("grafico.png", png, "image/png")}, timeout=30)
+        except Exception as e:
+            log.error(f"Excepción al enviar el gráfico a Telegram: {e}")
+            return False
+        if res.status_code != 200:
+            log.error(f"Error enviando el gráfico a Telegram (HTTP {res.status_code}): {res.text}")
+            return False
+        return self.send_message(text, markdown=False) if caption != text else True
 
     def send_signal_alert(self, sig: Dict[str, Any]):
         """Notificación cuando el Strategy Engine genera una señal."""

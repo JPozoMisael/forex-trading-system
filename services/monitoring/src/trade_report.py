@@ -152,28 +152,57 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool) -> Tuple[str, str, str
     return subject, html, text
 
 
+def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) -> Dict[str, bytes]:
+    """{"operacion": png} o {} si no hay velas o el gráfico falla."""
+    try:
+        minutes = t["duration_minutes"] or (t["closed_at"] - t["opened_at"]).total_seconds() / 60
+        gran = trade_granularity(minutes)
+        candles = trade_candles(t["pair"], t["opened_at"], t["closed_at"], gran, now, fetch=fetch)
+        if len(candles) >= 5:
+            return {"operacion": plot_trade(t["pair"], candles, gran, t)}
+        log.warning(f"Sin velas para dibujar la operación de {t['pair']}; se envía sin gráfico.")
+    except Exception:
+        log.exception("No se pudo dibujar la operación; se envía sin gráfico")
+    return {}
+
+
 def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = None,
-                      load: Callable = load_order, fetch: Optional[Callable] = None) -> bool:
-    """Envía el correo con gráfico; si no se puede armar, el aviso en texto de siempre."""
-    if not settings.enable_email_trades:
+                      load: Callable = load_order, fetch: Optional[Callable] = None, telegram=None) -> bool:
+    """
+    Operación cerrada con gráfico por correo y, si se pasa `telegram`, también
+    por Telegram (el mismo gráfico y la misma explicación). El gráfico se arma
+    una vez. Si no se puede armar, el aviso en texto de siempre. Un canal que
+    falla no impide el otro. Devuelve si salió el correo.
+    """
+    want_email = email is not None and settings.enable_email_trades
+    want_tg = telegram is not None and settings.enable_telegram_trades
+    if not (want_email or want_tg):
         return False
     now = now or datetime.now(timezone.utc)
     try:
         t = trade_details(trade, load(trade.get("order_id")))
-        images = {}
-        try:
-            minutes = t["duration_minutes"] or (t["closed_at"] - t["opened_at"]).total_seconds() / 60
-            gran = trade_granularity(minutes)
-            candles = trade_candles(t["pair"], t["opened_at"], t["closed_at"], gran, now, fetch=fetch)
-            if len(candles) >= 5:
-                images["operacion"] = plot_trade(t["pair"], candles, gran, t)
-            else:
-                log.warning(f"Sin velas para dibujar la operación de {t['pair']}; se envía sin gráfico.")
-        except Exception:
-            log.exception("No se pudo dibujar la operación; se envía sin gráfico")
+        images = _trade_chart(t, now, fetch)
         subject, html, text = build_trade_email(t, has_chart=bool(images))
-        return email.send_html(subject, html, text, images=images)
     except Exception:
-        log.exception("No se pudo armar el correo de la operación; se envía el aviso en texto")
-        email.send_trade_closed_alert(trade)
+        log.exception("No se pudo armar el aviso de la operación; se envía el aviso en texto")
+        for target in ([email] if want_email else []) + ([telegram] if want_tg else []):
+            try:
+                target.send_trade_closed_alert(trade)
+            except Exception:
+                log.exception("No se pudo enviar el aviso en texto de la operación")
         return False
+    sent = False
+    if want_email:
+        try:
+            sent = email.send_html(subject, html, text, images=images)
+        except Exception:
+            log.exception("No se pudo enviar el correo de la operación")
+    if want_tg:
+        try:
+            if "operacion" in images:
+                telegram.send_photo(images["operacion"], text)
+            else:
+                telegram.send_message(text, markdown=False)
+        except Exception:
+            log.exception("No se pudo enviar la operación por Telegram")
+    return sent

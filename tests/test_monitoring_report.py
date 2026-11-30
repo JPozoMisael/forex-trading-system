@@ -531,6 +531,67 @@ def test_closed_trade_email_without_chart_or_db_still_goes_out():
     assert images == {} and "cid:operacion" not in html and "−$99.45" in subject
 
 
+class _FakeTelegram:
+    def __init__(self, fail=False):
+        self.photos, self.messages, self.fail = [], [], fail
+
+    def send_photo(self, png, text):
+        if self.fail:
+            raise ConnectionError("Telegram caído")
+        self.photos.append((png, text))
+        return True
+
+    def send_message(self, text, markdown=True):
+        self.messages.append(text)
+        return True
+
+
+def test_closed_trade_goes_to_telegram_with_the_same_chart():
+    from trade_report import send_trade_report
+
+    candles = _report_data(False).candles
+    trade, order = _closed_trade(candles)
+    email, tg = _FakeEmail(), _FakeTelegram()
+    now = candles.index[-1].to_pydatetime() + timedelta(hours=1)
+    assert send_trade_report(email, trade, now=now, load=lambda _id: order, fetch=_fake_fetch(candles), telegram=tg)
+    png, text = tg.photos[0]
+    assert png == email.html[0][3]["operacion"] and text == email.html[0][2]
+    assert "15.3 pips" in text and "esperando que el precio bajara" in text
+
+
+def test_closed_trade_telegram_failure_does_not_stop_the_email():
+    from trade_report import send_trade_report
+
+    candles = _report_data(False).candles
+    trade, order = _closed_trade(candles)
+    email = _FakeEmail()
+    now = candles.index[-1].to_pydatetime() + timedelta(hours=1)
+    assert send_trade_report(email, trade, now=now, load=lambda _id: order, fetch=_fake_fetch(candles),
+                             telegram=_FakeTelegram(fail=True))
+    assert len(email.html) == 1
+
+
+def test_telegram_photo_long_text_goes_in_a_second_message(monkeypatch):
+    import telegram_alerts
+
+    calls = []
+
+    class Res:
+        status_code, text = 200, "ok"
+
+    def fake_post(url, **kw):
+        calls.append((url.rsplit("/", 1)[-1], kw))
+        return Res()
+
+    monkeypatch.setattr(telegram_alerts.requests, "post", fake_post)
+    tg = telegram_alerts.TelegramNotifier(bot_token="1:abc", chat_id="9")
+    text = "Título corto\n" + "x" * 1500
+    assert tg.send_photo(b"\x89PNG", text)
+    assert [c[0] for c in calls] == ["sendPhoto", "sendMessage"]
+    assert calls[0][1]["data"]["caption"] == "Título corto"
+    assert calls[1][1]["json"]["text"] == text and "parse_mode" not in calls[1][1]["json"]
+
+
 # ------------------------------------------------------------- calendario económico
 
 CAL = [
