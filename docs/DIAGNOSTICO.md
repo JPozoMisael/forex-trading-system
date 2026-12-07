@@ -4,7 +4,7 @@
 > `python scripts/diagnostico.py --guardar` y queda en [diagnosticos/](diagnosticos/).
 > Actualizar este archivo cada vez que se cierre o aparezca un pendiente.
 
-**Última revisión:** 2026-11-26 · 241 tests pasan.
+**Última revisión:** 2026-12-07 · 246 tests pasan.
 
 ## 1. Qué funciona hoy
 
@@ -23,6 +23,8 @@
 | Correo de señal con "POR QUÉ" (datos que más pesaron), tendencia en diario / 4 horas / 1 hora y cuántas están a favor (solo contexto: el modelo no la usa), y gráfico de soportes, resistencias, techo/piso de 24 h y anatomía de la última vela | ✅ | `email_alerts.py`, `signal_chart.py` |
 | "Lo que está moviendo el mundo": Claude resume los titulares de 24 h | ✅ código · ⏳ falta `ANTHROPIC_API_KEY` en Dokploy | `news_digest.py` |
 | Reintento del reporte: si falla al armarse se reintenta cada 5 min (3 veces); si falla el correo, se reintenta solo el correo (30 s y 60 s) sin duplicar el Telegram ni la práctica. Si no sale, aviso por Telegram (y por correo si el correo funciona) | ✅ | `main.py` (`_maybe_send_report`), `daily_report.py` (`send_email_with_retry`) |
+| Telegram con gráficos: el reporte de 1:30 y 8:00 llega con los mismos gráficos del correo (álbumes de hasta 10, cada uno con su pie); las señales y operaciones cerradas llegan con el mismo gráfico y explicación del correo. El gráfico se arma una vez y un canal que falla no impide el otro. El oro se expresa en USD, no en "pips" | ✅ | `telegram_alerts.py`, `daily_report.py`, `signal_chart.py`, `trade_report.py` |
+| `EMAIL_RECIPIENT` tolerante: acepta varias direcciones separadas por `,` o `;`, con espacios, saltos de línea o comillas; lo que no tiene @ se ignora con aviso en el log (antes una dirección mal formada hacía fallar todos los correos, probable causa de los correos perdidos del 2026-11-26) | ✅ | `email_alerts.py` |
 | Dashboard Grafana | ✅ básico | `infra/grafana/dashboards/trading_overview.json` |
 | Despliegue de los 5 servicios en un solo contenedor (Dokploy) | ✅ | `Dockerfile` raíz + `scripts/run_all.py` |
 | Backtester con costes por instrumento y validación walk-forward + permutación + bootstrap; prueba final pre-registrada por instrumento | ✅ | `backtesting/src/` (`validation.py`, `run_instrumentos.py`) |
@@ -63,3 +65,8 @@
 - Pendiente menor de la auditoría: en vivo, `MLStrategy` calcula las features dos veces por vela (`probabilities` y `explain`).
 - **Hora del servidor MT5**: XM usa GMT+2/+3 y `mt5_client.py` lo convierte a UTC. Cualquier código nuevo que lea velas de MT5 debe pasar por esa conversión.
 - **Credenciales**: el `.env` no viaja con git. Si se rota una clave (OANDA, Telegram, Gmail, Postgres de Dokploy), actualizarla en cada equipo y en Dokploy.
+
+## 4. Ideas a futuro (sin fecha, no son pendientes)
+
+- **Registro de patrones que alimente el razonamiento del sistema** (pedido del usuario, 2026-11-26). Guardar en cada vela los patrones detectados (velas de rechazo, soportes y resistencias con sus toques, tendencia por temporalidad, Fibonacci, sesión) junto con lo que pasó después, para que con meses de historia en vivo se mida cuáles anticipan algo y el sistema razone con eso. Base que ya existe: `model_evaluations` (lo que vio el modelo cada hora), `signal_chart.py` (niveles y anatomía de la vela) y `ml/tradingview.py` (patrones como datos). Cualquier patrón que se quiera usar para operar se pre-registra y se valida con el protocolo de siempre; el registro solo junta la evidencia.
+- **Scalping**: solo con evidencia de un historial real rentable (el del usuario en XM o el de otros traders, 3-6 meses) y con un feed de datos en tiempo real; Dukascopy llega con horas de retraso (el 2026-11-26 la última vela H1 tenía ~4 h de atraso), lo que sirve para H1 pero no para operar en M1-M5.
