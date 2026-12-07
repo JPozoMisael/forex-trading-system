@@ -5,6 +5,16 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-11-25 a 2026-12-07 (temporalidades, reintento del reporte, ideas a futuro) · DESKTOP-RQRNV1C
+
+- **Correo de señal con tendencias por temporalidad** (`signal_chart.py`): diario, 4 horas y 1 hora con la regla del reporte y cuántas están a favor de la operación. Solo contexto: el modelo sigue usando solo H1 (features `base`); las temporalidades mayores ya se probaron en P16 y no mejoraron.
+- **Pre-registrado para la revisión del 2027-02-09** (`config.yaml`, `filtro_temporalidades`): el modelo solo opera a favor de la tendencia de 4 horas y diaria. No correr antes; serían 42 combinaciones (p < 0.00119). Falta programar `run_filtro_temporalidades.py`.
+- **2026-11-26 no llegaron los reportes** (sistema UP en el log). Probable causa: el formato de `EMAIL_RECIPIENT` (corregido después en `fa1d62b`). Además, **reintento del reporte** (`main.py`, `daily_report.py`): si falla el correo se reintenta solo el correo; si falla al armarse, el reporte completo cada 5 min (3 veces); si no sale, aviso por Telegram.
+- Hablado con el usuario: **scalping** no por ahora (ya perdió en M5/M15 por costes y Dukascopy llega con horas de atraso). **Order block** y el registro de patrones quedan como ideas a futuro en DIAGNOSTICO.md, sección 4 (solo medición).
+- Noticias por Telegram ("radar" cada ~2 h, solo noticias nuevas de impacto alto: conflictos, bancos centrales, Trump): propuesto, **pendiente** de que el usuario decida la frecuencia y cree `ANTHROPIC_API_KEY` (también la necesita el resumen del reporte).
+- Esta computadora: `.venv` creado e instalado. 246 tests pasan.
+- **Siguiente paso:** push; verificar en el próximo reporte la sección "TEMPORALIDADES" y que llegue por correo y Telegram.
+
 ## 2026-11-24 (dashboard web, solo lectura) · DESKTOP-QQ3KOCN
 
 - Dos repos nuevos al lado de este (aún sin GitHub ni commits): `../trading-dashboard-api` (NestJS 11) y `../trading-dashboard-web` (React 19 + Vite, gráficos con lightweight-charts). Este repo no cambió.
