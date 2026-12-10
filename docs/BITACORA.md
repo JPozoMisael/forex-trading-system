@@ -5,6 +5,16 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-07 a 2026-12-10 (balance semanal, sin reporte diario) · DESKTOP-RQRNV1C
+
+- El usuario casi no lee los reportes diarios; le interesan las señales. **`SEND_DAILY_REPORT=false`** (nuevo): no se envía el reporte, pero a las horas de `REPORT_TIMES` se sigue abriendo la práctica. **Hay que ponerlo en Dokploy.**
+- **Balance semanal de señales** (`weekly_balance.py`, domingo 16:00 local): responde "¿el sistema funciona?" en R, con modelo y práctica separados, chequeo de si las de mayor probabilidad rinden más y comparación con el backtest. Se le explicó al usuario que el modelo no aprende de sus operaciones (se entrenó una vez); el balance mide si lo aprendido se cumple en vivo.
+- Gráfico de señal: el título ahora dice la temporalidad ("velas de 1 hora"). Las prácticas salen solo a las horas del reporte; las del modelo, al cierre de cada vela H1.
+- Datos: medido el retraso de Dukascopy desde esta PC: ~3 h (incluso ticks), es el servidor gratuito. En producción el 2026-11-26 llegaba en minutos (el "~4 h" anotado antes era un error). Propuesto medir el retraso de forma continua: **pendiente** de decisión.
+- Order block: el usuario quiere que las operaciones se abran con un buen OB. Propuesto: definición fija en `config.yaml` → detector + dibujo en el gráfico → backtest → prácticas "OB" en vivo mientras tanto. **Pendiente**: que el usuario responda temporalidad, barrido de liquidez, entrada, stop y objetivo.
+- 253 tests pasan.
+- **Siguiente paso:** push; en Dokploy `SEND_DAILY_REPORT=false` y redeploy; revisar el primer balance del domingo 2026-12-13.
+
 ## 2026-11-25 a 2026-12-07 (temporalidades, reintento del reporte, ideas a futuro) · DESKTOP-RQRNV1C
 
 - **Correo de señal con tendencias por temporalidad** (`signal_chart.py`): diario, 4 horas y 1 hora con la regla del reporte y cuántas están a favor de la operación. Solo contexto: el modelo sigue usando solo H1 (features `base`); las temporalidades mayores ya se probaron en P16 y no mejoraron.

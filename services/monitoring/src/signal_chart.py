@@ -226,7 +226,8 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     style_axes(ax)
     price_tag(ax, df, pair)
     kind = {"practica": " · práctica"}.get(sig.get("strategy_name") or "", "")
-    ax.set_title(f"{display_name(pair)} · señal de {'COMPRA' if buy else 'VENTA'}{kind}", loc="left",
+    tf = TF_NAMES.get(gran.upper(), gran)
+    ax.set_title(f"{display_name(pair)} · velas de {tf} · señal de {'COMPRA' if buy else 'VENTA'}{kind}", loc="left",
                  fontsize=11.5, color=TEXT_PRIMARY, pad=10)
     fig.text(0.01, 0.01, f"Horas: {zona()}. Rojo: resistencias (techos donde el precio giró a la baja). Azul: "
              "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/naranja: hasta el objetivo "

@@ -125,6 +125,8 @@ class Settings:
     # Avisos de fallo (sistema caído, sin velas nuevas...) y reporte diario (lunes a viernes)
     enable_system_alerts: bool = _get_bool("ENABLE_SYSTEM_ALERTS", "true")
     enable_daily_report: bool = _get_bool("ENABLE_DAILY_REPORT", "true")
+    # false = no se envía el reporte (ni correo ni Telegram); a su hora solo se abre la práctica
+    send_daily_report: bool = _get_bool("SEND_DAILY_REPORT", "true")
     # Zona horaria del usuario para reportes y avisos (Ecuador = UTC-5, sin horario de verano)
     report_utc_offset_hours: int = int(os.getenv("REPORT_UTC_OFFSET_HOURS", "-5"))
     report_timezone_name: str = os.getenv("REPORT_TIMEZONE_NAME", "Ecuador")
@@ -139,6 +141,10 @@ class Settings:
     # Operación de práctica en cada reporte: la de mayor probabilidad del modelo aunque no llegue
     # al umbral. Solo con DRY_RUN; se mide aparte y no mueve el balance simulado.
     enable_practice_trades: bool = _get_bool("ENABLE_PRACTICE_TRADES", "true")
+    # Balance semanal de señales (Telegram + correo): día (0=lunes … 6=domingo) y hora LOCAL
+    enable_weekly_balance: bool = _get_bool("ENABLE_WEEKLY_BALANCE", "true")
+    weekly_balance_day: int = int(os.getenv("WEEKLY_BALANCE_DAY", "6"))
+    weekly_balance_time: str = os.getenv("WEEKLY_BALANCE_TIME", "16:00")
     # Desafío de cuenta pequeña en el reporte: cómo iría una cuenta de CHALLENGE_START_BALANCE que
     # copiara las operaciones cerradas (modelo y práctica) arriesgando CHALLENGE_RISK_PCT % de su saldo.
     # Solo informativo: no abre órdenes. CHALLENGE_START (AAAA-MM-DD) = desde cuándo contar; vacío = todas.
@@ -174,6 +180,7 @@ class Settings:
     # Última vela evaluada por el strategy-engine y lo que vio cada estrategia (sufijo PAR)
     key_strategy_state_prefix: str = "state:strategy:"
     key_daily_report_sent: str = "state:daily_report:last_sent"
+    key_weekly_balance_sent: str = "state:weekly_balance:last_sent"
 
     # General
     log_level: str = os.getenv("LOG_LEVEL", "INFO")

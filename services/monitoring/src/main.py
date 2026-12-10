@@ -24,6 +24,7 @@ from health_check import HealthChecker, failure_message
 from daily_report import due_slot, send_daily_report
 from trade_report import send_trade_report
 from signal_chart import send_signal_report
+from weekly_balance import maybe_send_weekly_balance
 
 log = get_logger(__name__)
 
@@ -163,7 +164,7 @@ def _maybe_send_report(bus: EventBus, checker: HealthChecker, notifier, email_no
 
 
 def _health_monitor_loop(checker: HealthChecker, notifier: TelegramNotifier, email_notifier: EmailNotifier, bus: EventBus):
-    """Hilo periódico: salud del sistema cada 60 s y reporte diario a su hora."""
+    """Hilo periódico: salud del sistema cada 60 s, reporte diario y balance semanal a su hora."""
     log.info("Iniciando monitor periódico de salud...")
     alerts = AlertState()
     while running:
@@ -192,6 +193,12 @@ def _health_monitor_loop(checker: HealthChecker, notifier: TelegramNotifier, ema
                 _maybe_send_report(bus, checker, notifier, email_notifier)
         except Exception:
             log.exception("Error generando el reporte")
+
+        try:
+            if settings.enable_weekly_balance:
+                maybe_send_weekly_balance(bus, email_notifier, notifier)
+        except Exception:
+            log.exception("Error generando el balance semanal")
 
         for _ in range(60):  # Chequeo cada 60 segundos
             if not running:

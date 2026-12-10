@@ -729,3 +729,25 @@ def test_every_timeframe_row_uses_the_current_price():
     row = next(r for r in timeframe_rows(data) if r[0] == "Diario")
     fib_price = float(row[4].split("(")[-1].rstrip(")"))
     assert ("debajo" in row[4]) == (price < fib_price) and ("encima" in row[4]) == (price > fib_price)
+
+
+def test_sin_reporte_solo_abre_la_practica(monkeypatch):
+    """SEND_DAILY_REPORT=false: no sale correo ni Telegram, pero sí la práctica del turno."""
+    import daily_report
+    import practice
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import dataclasses
+    monkeypatch.setattr(daily_report, "settings", dataclasses.replace(daily_report.settings, send_daily_report=False))
+    now = datetime(2026, 12, 10, 13, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(daily_report, "collect", lambda bus, checker, now_, review: [SimpleNamespace(now=now)])
+    monkeypatch.setattr(practice, "practice_enabled", lambda: True)
+    monkeypatch.setattr(practice, "pick_practice", lambda datas, n: "elegida")
+    published = []
+    monkeypatch.setattr(practice, "publish_practice", lambda bus, pr, n: published.append(pr))
+    email, telegram = MagicMock(), MagicMock()
+
+    assert daily_report.send_daily_report(email, telegram, bus=None, checker=None, now=now) is True
+    assert published == ["elegida"]
+    assert not email.method_calls and not telegram.method_calls

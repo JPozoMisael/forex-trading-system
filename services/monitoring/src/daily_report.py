@@ -1055,6 +1055,18 @@ def send_daily_report(email, telegram, bus, checker, now: Optional[datetime] = N
     from news_digest import digest_enabled, news_for_report
     from practice import pick_practice, practice_enabled, publish_practice
 
+    if not settings.send_daily_report:
+        # Sin reporte (SEND_DAILY_REPORT=false): solo se abre la práctica del turno, sin
+        # gráficos, noticias ni mensajes. Las señales y los cierres siguen llegando igual.
+        if not (practice and practice_enabled()):
+            return True
+        datas = collect(bus, checker, now, review=False)
+        chosen = pick_practice(datas, datas[0].now)
+        if chosen is None:
+            log.info("Turno sin reporte: ningún instrumento sirve para la práctica")
+        else:
+            publish_practice(bus, chosen, datas[0].now)
+        return True
     review = review_due(now or datetime.now(timezone.utc)) if review is None else review
     datas = collect(bus, checker, now, review=review)
     events = calendar_for_report([d.pair for d in datas], datas[0].now)

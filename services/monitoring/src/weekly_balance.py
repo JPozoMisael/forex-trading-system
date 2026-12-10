@@ -1,0 +1,217 @@
+"""
+Balance semanal de señales: ¿lo que prometió el backtest se cumple en vivo?
+
+Una vez por semana (WEEKLY_BALANCE_DAY / WEEKLY_BALANCE_TIME, hora local) manda por
+Telegram y correo, con todas las operaciones cerradas desde el inicio (las de prueba
+no cuentan):
+  - modelo y práctica por separado: operaciones, % de aciertos, R promedio y R total,
+    y lo de los últimos 7 días;
+  - si las de mayor probabilidad rinden más que las de menor (¿el modelo distingue?);
+  - R promedio por instrumento frente al de la prueba final del backtest.
+
+Todo en R (resultado / riesgo): +1.5 = llegó al objetivo, -1 = tocó el stop. Con
+pocas operaciones se dice explícitamente que no alcanza para concluir.
+
+    python services/monitoring/src/weekly_balance.py            # muestra el balance
+    python services/monitoring/src/weekly_balance.py --enviar   # y lo envía
+"""
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+
+from shared.config import settings
+from shared.logger import get_logger
+from shared.models import PRACTICE_STRATEGY, TEST_STRATEGY
+from shared.timefmt import fmt_fecha, to_local
+
+log = get_logger(__name__)
+
+MIN_TENDENCIA = 30    # desde aquí se empieza a ver tendencia
+MIN_CONCLUSION = 100  # desde aquí ya se puede concluir
+MIN_POR_MITAD = 15    # operaciones por grupo para comparar probabilidad alta vs. baja
+
+QUERY = ("SELECT pair, strategy_name, direction, r_multiple, metadata, closed_at FROM orders "
+         "WHERE status = 'closed' AND strategy_name IS DISTINCT FROM %s ORDER BY closed_at")
+
+
+def _confidence(meta: Any) -> Optional[float]:
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            return None
+    try:
+        return float(meta["signal"]["confidence"])
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+def prepare(rows: pd.DataFrame) -> pd.DataFrame:
+    """Operaciones con R conocido: columnas pair, tipo (modelo/práctica), r, prob, closed_at."""
+    if rows.empty:
+        return pd.DataFrame(columns=["pair", "tipo", "r", "prob", "closed_at"])
+    df = pd.DataFrame({
+        "pair": rows["pair"],
+        "tipo": ["práctica" if s == PRACTICE_STRATEGY else "modelo" for s in rows["strategy_name"]],
+        "r": pd.to_numeric(rows["r_multiple"], errors="coerce"),
+        "prob": [_confidence(m) for m in rows.get("metadata", [None] * len(rows))],
+        "closed_at": pd.to_datetime(rows["closed_at"], utc=True),
+    })
+    return df.dropna(subset=["r"]).reset_index(drop=True)
+
+
+def stats(df: pd.DataFrame) -> Dict[str, Any]:
+    if df.empty:
+        return {"n": 0}
+    r = df["r"].astype(float)
+    return {"n": len(r), "aciertos": float((r > 0).mean() * 100), "r_prom": float(r.mean()), "r_total": float(r.sum())}
+
+
+def muestra(n: int) -> str:
+    if n < MIN_TENDENCIA:
+        return f"aún pocas para concluir (hacen falta {MIN_TENDENCIA})"
+    if n < MIN_CONCLUSION:
+        return f"ya se ve tendencia; conclusión desde {MIN_CONCLUSION}"
+    return "suficientes para concluir"
+
+
+def _line(nombre: str, s: Dict[str, Any]) -> str:
+    if not s["n"]:
+        return f"{nombre}: sin operaciones cerradas"
+    return (f"{nombre}: {s['n']} operaciones · acierta {s['aciertos']:.0f} % · {s['r_prom']:+.2f} R por operación "
+            f"(total {s['r_total']:+.1f} R)")
+
+
+def confidence_check(df: pd.DataFrame) -> str:
+    """¿Las de mayor probabilidad rinden más? Divide en dos mitades por la probabilidad con que se abrieron."""
+    d = df.dropna(subset=["prob"])
+    if len(d) < 2 * MIN_POR_MITAD:
+        return (f"¿Distingue las buenas de las malas? Aún no se sabe: hacen falta {2 * MIN_POR_MITAD} "
+                f"operaciones con probabilidad registrada (hay {len(d)}).")
+    corte = float(d["prob"].median())
+    alta, baja = d[d["prob"] >= corte], d[d["prob"] < corte]
+    if len(baja) < MIN_POR_MITAD or len(alta) < MIN_POR_MITAD:
+        return "¿Distingue las buenas de las malas? Aún no se sabe: casi todas tienen la misma probabilidad."
+    ra, rb = float(alta["r"].mean()), float(baja["r"].mean())
+    veredicto = ("✅ sí: las de más probabilidad rinden más" if ra > rb
+                 else "❌ no: las de más probabilidad no rinden más; su confianza aún no sirve")
+    return (f"¿Distingue las buenas de las malas? Probabilidad ≥ {corte * 100:.0f} %: {ra:+.2f} R ({len(alta)}) · "
+            f"menor: {rb:+.2f} R ({len(baja)}). {veredicto}.")
+
+
+def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Dict[str, float]]] = None,
+                  pairs: Optional[List[str]] = None) -> str:
+    from charts import display_name
+
+    df = prepare(rows)
+    refs = refs or {}
+    semana = df[df["closed_at"] >= pd.Timestamp(now - timedelta(days=7))]
+    out = [f"📊 Balance de señales · {fmt_fecha(now)}",
+           "Todas las operaciones cerradas desde el inicio, en R (+1.5 = objetivo, −1 = stop).", ""]
+    for tipo, nombre in (("modelo", "Modelo"), ("práctica", "Práctica")):
+        s = stats(df[df["tipo"] == tipo])
+        out.append(_line(nombre, s))
+        if s["n"]:
+            out.append(f"   → {muestra(s['n'])}")
+        w = stats(semana[semana["tipo"] == tipo])
+        out.append(f"   Últimos 7 días: {w['n']} operaciones" + (f" · {w['r_prom']:+.2f} R por operación" if w["n"] else ""))
+    out += ["", confidence_check(df), "", "Por instrumento (el backtest es lo que prometía el modelo):"]
+    for pair in pairs or sorted(set(df["pair"]) | set(refs)):
+        parts = []
+        for tipo, nombre in (("modelo", "modelo"), ("práctica", "práctica")):
+            s = stats(df[(df["pair"] == pair) & (df["tipo"] == tipo)])
+            parts.append(f"{nombre} {s['r_prom']:+.2f} R ({s['n']})" if s["n"] else f"{nombre} sin operaciones")
+        ref = (refs.get(pair) or {}).get("expectativa_r")
+        if ref is not None:
+            parts.append(f"backtest {ref:+.2f} R")
+        out.append(f"• {display_name(pair)}: " + " · ".join(parts))
+    out += ["", "Cómo leerlo: si el R por operación se mantiene positivo mientras crecen las operaciones, el sistema "
+            "funciona; si se va hacia cero o negativo, no. El modelo no cambia con los resultados: esto mide si "
+            "lo que aprendió del pasado se cumple en vivo."]
+    return "\n".join(out)
+
+
+def load_closed() -> pd.DataFrame:
+    import psycopg2
+
+    conn = psycopg2.connect(settings.postgres_dsn, connect_timeout=5)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(QUERY, (TEST_STRATEGY,))
+            cols = [c[0] for c in cur.description]
+            return pd.DataFrame(cur.fetchall(), columns=cols)
+    finally:
+        conn.close()
+
+
+def due_week(now: datetime, last_sent: Optional[str], day: int, time_local: str) -> Optional[str]:
+    """La fecha local (AAAA-MM-DD) si hoy toca el balance, ya pasó su hora y no se envió; si no, None."""
+    local = to_local(now)
+    hh, mm = (int(x) for x in time_local.split(":"))
+    if local.weekday() != day or (local.hour, local.minute) < (hh, mm):
+        return None
+    today = local.date().isoformat()
+    return None if last_sent == today else today
+
+
+def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: Optional[pd.DataFrame] = None) -> str:
+    from daily_report import backtest_refs
+
+    now = now or datetime.now(timezone.utc)
+    rows = load_closed() if rows is None else rows
+    refs = backtest_refs()
+    from shared.config import load_trading_config
+
+    pairs = (load_trading_config().get("produccion") or {}).get("activos") or None
+    text = build_balance(rows, now, refs, pairs)
+    for label, send in (("Telegram", lambda: telegram.send_message(text, markdown=False)),
+                        ("correo", lambda: email.send_message("📊 Balance semanal de señales", text))):
+        try:
+            send()
+        except Exception:
+            log.exception(f"No se pudo enviar el balance semanal por {label}")
+    return text
+
+
+def maybe_send_weekly_balance(bus, email, telegram, now: Optional[datetime] = None, send=None) -> Optional[str]:
+    """Envía el balance si toca. Se marca ANTES de enviar: un fallo no se repite cada minuto."""
+    now = now or datetime.now(timezone.utc)
+    key = settings.key_weekly_balance_sent
+    state = bus.get_json(key) or {}
+    last = state.get("fecha") if isinstance(state, dict) else None
+    day = due_week(now, last, settings.weekly_balance_day, settings.weekly_balance_time)
+    if day is None:
+        return None
+    bus.set_json(key, {"fecha": day})
+    log.info(f"📊 Enviando el balance semanal de señales ({day})...")
+    (send or send_weekly_balance)(email, telegram, now)
+    return day
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Balance de las señales cerradas (modelo y práctica)")
+    parser.add_argument("--enviar", action="store_true", help="enviarlo ahora por Telegram y correo")
+    args = parser.parse_args()
+    if args.enviar:
+        from email_alerts import EmailNotifier
+        from telegram_alerts import TelegramNotifier
+
+        print(send_weekly_balance(EmailNotifier(), TelegramNotifier()))
+    else:
+        from daily_report import backtest_refs
+
+        print(build_balance(load_closed(), datetime.now(timezone.utc), backtest_refs()))
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    main()
