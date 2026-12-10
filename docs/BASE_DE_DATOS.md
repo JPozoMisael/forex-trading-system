@@ -40,6 +40,7 @@ erDiagram
 | `candles` | data-collector | Velas OHLC cerradas. PK `(pair, granularity, timestamp)` | En uso |
 | `signals` | strategy-engine | Cada señal de cada estrategia | En uso |
 | `model_evaluations` | strategy-engine | Lo que vio el modelo en **cada** vela, opere o no: probabilidades, precio, ATR, SL/TP y los datos que más pesaron. El reporte de las 8:00 lo usa para el repaso «qué habría pasado». PK `(pair, granularity, timestamp, strategy_name)` | En uso (v3) |
+| `signal_context` | monitoring | Análisis por temporalidad de cada señal avisada: order blocks, liquidez, estructura (`analisis`) y lo que tenía a favor/en contra (`flags`). El aviso de cierre repite el análisis de entrada y el balance semanal compara el R según los flags. Se une a `orders` por `pair`, `strategy_name` y `metadata->'signal'->>'timestamp'`. PK `(pair, strategy_name, signal_ts)` | En uso (v5) |
 | `orders` | risk-manager (reserva), execution-engine | Órdenes y posiciones, de `pending` a `closed` | En uso |
 | `schema_version` | `init.sql` | Versión del esquema aplicada | En uso |
 | `account_snapshots` | execution-engine (pendiente) | Historial de balance y equity, para la curva de capital real | Preparada |

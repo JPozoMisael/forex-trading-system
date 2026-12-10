@@ -16,6 +16,9 @@ niveles se calculan con una regla simple y fija para que siempre se dibujen igua
   cuántas están a favor de la operación. También es solo contexto: el modelo no
   la usa (se probó en P16 y no mejoró; el filtro está pre-registrado en config.yaml,
   sección filtro_temporalidades).
+- Análisis por temporalidad (smc.py): order blocks, liquidez, estructura (BOS/CHoCH), FVG y
+  zona premium/descuento en diario, 4 horas, 1 hora y 15 min; reemplaza a la línea de
+  tendencias, se dibuja en el gráfico y se guarda (signal_context) para medir.
 """
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -176,7 +179,56 @@ def candle_lines(pair: str, an: Dict[str, Any]) -> List[str]:
             f"mecha inferior {move_text(pair, an['mecha_inf'])}."] + [f"  · {n}" for n in an["notas"]]
 
 
-def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str, Any], gran: str) -> bytes:
+LIQ_COLOR = "#8e44ad"
+
+
+def draw_smc(ax, an: Dict[str, Any], gran: str, entry: float, n: int, offset: int, dg: int) -> None:
+    """Order blocks de la temporalidad del gráfico (rectángulos) y la liquidez pendiente más cercana (líneas)."""
+    from smc import SHOW_ATR, ob_distance
+
+    t = an["tfs"].get(gran.upper())
+    if t:
+        for ob in (t["ob_alcista"], t["ob_bajista"]):
+            if not ob or ob_distance(ob, entry) > SHOW_ATR * t["atr"]:
+                continue
+            color = UP if ob["dir"] == "alcista" else DOWN
+            x0 = max(ob["idx"] - offset, 0) - 0.5
+            ax.add_patch(plt.Rectangle((x0, ob["bottom"]), n - 0.5 - x0, ob["top"] - ob["bottom"], facecolor=color,
+                                       alpha=0.16, edgecolor=color, linewidth=0.9, zorder=1))
+            ax.annotate(f"OB {ob['dir']}{'' if ob['tocado'] else ' sin tocar'}", xy=(x0, ob["top"]),
+                        xytext=(2, 2), textcoords="offset points", fontsize=7.2, color=color, fontweight="bold",
+                        zorder=9, annotation_clip=True,
+                        bbox=dict(boxstyle="round,pad=0.15", facecolor=SURFACE, edgecolor="none", alpha=0.85))
+    pending = [x for x in an["liquidez"] if x["estado"] == "pendiente"]
+    up = min((x for x in pending if x["precio"] > entry), key=lambda x: x["precio"], default=None)
+    down = max((x for x in pending if x["precio"] < entry), key=lambda x: x["precio"], default=None)
+    for x in (up, down):
+        if x is None:
+            continue
+        ax.hlines(x["precio"], -0.5, n - 0.5, color=LIQ_COLOR, linewidth=1.1, linestyles=(0, (1, 2)), zorder=2)
+        ax.annotate(f"Liquidez: {x['nombre']} {x['precio']:.{dg}f}", xy=(n - 0.5, x["precio"]), xytext=(-2, 3),
+                    textcoords="offset points", ha="right", va="bottom", fontsize=7, color=LIQ_COLOR, zorder=9,
+                    annotation_clip=True)
+
+
+def signal_analysis(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: str,
+                    frames: Dict[str, pd.DataFrame]) -> Optional[Dict[str, Any]]:
+    """Análisis por temporalidad (smc.py) de la señal, o None si no hay velas o falla."""
+    from smc import analyze
+
+    if candles is None or len(candles) < 30:
+        return None
+    try:
+        entry = sig.get("entry_price")
+        price = float(entry) if isinstance(entry, (int, float)) else float(candles["close"].iloc[-1])
+        return analyze({**frames, gran.upper(): candles}, price, str(sig.get("direction", "")).lower() == "buy")
+    except Exception:
+        log.exception("No se pudo hacer el análisis por temporalidad de la señal")
+        return None
+
+
+def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str, Any], gran: str,
+                smc_an: Optional[Dict[str, Any]] = None) -> bytes:
     df = full.tail(BARS)
     dg = digits(pair)
     buy = str(sig.get("direction", "")).lower() == "buy"
@@ -205,6 +257,8 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
                         bbox=dict(boxstyle="round,pad=0.15", facecolor=SURFACE, edgecolor="none", alpha=0.8))
     draw_candles(ax, df)
     draw_emas(ax, full, n)
+    if smc_an:
+        draw_smc(ax, smc_an, gran, entry, n, len(full) - n, dg)
     draw_position(ax, n - 0.5, n - 0.5 + future, pair, buy, entry,
                   float(sl) if isinstance(sl, (int, float)) else None,
                   float(tp) if isinstance(tp, (int, float)) else None)
@@ -231,7 +285,7 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
                  fontsize=11.5, color=TEXT_PRIMARY, pad=10)
     fig.text(0.01, 0.01, f"Horas: {zona()}. Rojo: resistencias (techos donde el precio giró a la baja). Azul: "
              "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/naranja: hasta el objetivo "
-             "y hasta el stop.", fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
+             "y hasta el stop." + (" Rectángulos: order blocks. Morado punteado: liquidez." if smc_an else ""), fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
     fig.subplots_adjust(left=0.08, right=0.89, top=0.92, bottom=0.1)
     return to_png(fig)
 
@@ -245,6 +299,14 @@ GUIDE = [
                             "a veces se convierte en soporte."),
     ("Soporte (piso)", "precio donde antes el precio giró al alza. Si lo rompe, a veces se convierte en resistencia."),
     ("EMA 50 / 200", "promedios del precio. Por encima = tendencia alcista; por debajo = bajista."),
+    ("Order block (rectángulo)", "la última vela de color contrario antes de un impulso fuerte que rompió el máximo o "
+                                 "mínimo de las 20 velas anteriores. Verde = alcista (zona de compra), naranja = "
+                                 "bajista (zona de venta). Deja de valer cuando una vela cierra al otro lado."),
+    ("Liquidez (línea morada)", "máximos o mínimos iguales, el máximo/mínimo de ayer o de la sesión asiática: ahí "
+                                "se acumulan stops. Barrido = el precio los cruza con la mecha y vuelve."),
+    ("BOS / CHoCH", "ruptura de estructura: un cierre más allá del último giro. BOS confirma la dirección que traía; "
+                    "CHoCH la cambia."),
+    ("FVG", "hueco entre la mecha de una vela y la de dos velas después: el precio suele volver a llenarlo."),
 ]
 
 
@@ -329,10 +391,14 @@ def plot_guide() -> bytes:
 
 
 def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: str,
-                       frames: Optional[Dict[str, pd.DataFrame]] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
+                       frames: Optional[Dict[str, pd.DataFrame]] = None,
+                       smc_an: Optional[Dict[str, Any]] = None,
+                       smc_lines: Optional[List[str]] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
     """
     (asunto, html, texto, imágenes) del correo de señal. Sin velas: el texto de siempre sin gráfico.
     `frames`: velas de las temporalidades mayores (CONTEXT_TFS) para la línea de tendencias.
+    `smc_an` / `smc_lines`: análisis por temporalidad (signal_analysis); si está, reemplaza a la
+    línea de tendencias y se dibuja en el gráfico.
     """
     from email_alerts import signal_message
 
@@ -340,17 +406,20 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
     pair = sig.get("pair", "UNKNOWN")
     images: Dict[str, bytes] = {}
     extra: List[str] = []
-    try:
-        extra += timeframe_lines(sig, timeframe_trends(pair, candles, gran, frames or {}))
-    except Exception:
-        log.exception("No se pudieron leer las tendencias por temporalidad; se envía sin ellas")
+    if smc_lines:
+        extra += smc_lines
+    else:
+        try:
+            extra += timeframe_lines(sig, timeframe_trends(pair, candles, gran, frames or {}))
+        except Exception:
+            log.exception("No se pudieron leer las tendencias por temporalidad; se envía sin ellas")
     if candles is not None and len(candles) >= 30:
         lv = key_levels(candles)
         an = candle_anatomy(candles.iloc[-1], lv["atr"])
         extra += (["", "GRÁFICO (ayuda para leerlo; el modelo no usa estos niveles):"]
                   + level_lines(pair, sig, lv) + candle_lines(pair, an))
         try:
-            images["senal"] = plot_signal(pair, candles, sig, lv, gran)
+            images["senal"] = plot_signal(pair, candles, sig, lv, gran, smc_an)
         except Exception:
             log.exception("No se pudo dibujar la señal; se envía sin gráfico")
     try:
@@ -369,8 +438,9 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
 <h3 style="font-size:15px">Cómo leer el gráfico</h3>
 {guide_img}
 <ul style="font-size:13px;color:{TEXT_SECONDARY}">{guide_html}</ul>
-<p style="font-size:12px;color:{TEXT_SECONDARY}">Las temporalidades, soportes, resistencias y mechas son una ayuda
-para entrenar el ojo: el modelo no los usa para decidir. Lo que sí pesó está en "POR QUÉ".</p>
+<p style="font-size:12px;color:{TEXT_SECONDARY}">Las temporalidades, order blocks, liquidez, soportes, resistencias y
+mechas son una ayuda para entrenar el ojo y se guardan para medir si ayudan: el modelo no los usa para decidir. Lo
+que sí pesó está en "POR QUÉ".</p>
 </body></html>"""
     return subject, html, text_full, images
 
@@ -396,14 +466,22 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
         except Exception:
             log.exception("No se pudieron leer las velas para el gráfico de la señal")
         frames: Dict[str, pd.DataFrame] = {}
-        for g in CONTEXT_TFS:
+        for g in CONTEXT_TFS + ("M15",):
             if g == gran.upper():
                 continue
             try:
                 frames[g] = fetch_recent(sig["pair"], g, TIMEFRAMES[g][1], now, fetch=fetch)
             except Exception as e:
                 log.warning(f"Señal: no se pudieron bajar velas {g} de {sig['pair']}: {e}")
-        subject, html, text, images = build_signal_email(sig, candles, gran, frames)
+        smc_an = signal_analysis(sig, candles, gran, frames)
+        smc_lines = None
+        if smc_an is not None:
+            from smc import analysis_lines, save_context
+
+            entry = smc_an["precio"]
+            smc_lines = analysis_lines(sig["pair"], smc_an, entry, TF_NAMES.get(gran.upper(), gran))
+            save_context(sig, smc_an, smc_lines)
+        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines)
     except Exception:
         log.exception("No se pudo armar el aviso de la señal; se envía el aviso en texto")
         for target in ([email] if want_email else []) + ([telegram] if want_tg else []):

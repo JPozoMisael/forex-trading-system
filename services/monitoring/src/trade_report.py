@@ -7,7 +7,8 @@ Si algo falla (BD, descarga de velas, gráfico) se envía el aviso en texto
 de siempre: un problema del gráfico nunca deja al usuario sin el aviso.
 """
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Optional, Tuple
+from html import escape
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -94,8 +95,30 @@ def trade_details(trade: Dict[str, Any], order: Optional[Dict[str, Any]]) -> Dic
     }
 
 
-def build_trade_email(t: Dict[str, Any], has_chart: bool) -> Tuple[str, str, str]:
-    """(asunto, html, texto) de una operación cerrada, explicada en palabras."""
+TF_WORDS = {"M5": "5 minutos", "M15": "15 minutos", "H1": "1 hora", "H4": "4 horas", "D": "1 día"}
+
+
+def entry_context_lines(ctx: Optional[Dict[str, Any]], chart_gran: Optional[str]) -> List[str]:
+    """
+    Qué se veía al entrar (el análisis guardado de la señal, sin el encabezado ni la
+    nota final) y en qué temporalidades se mira: la del modelo y la del gráfico.
+    """
+    model_tf = TF_WORDS.get(settings.candle_granularity.upper(), settings.candle_granularity)
+    lines = ["", f"⏱️ El modelo decide con velas de {model_tf}"
+             + (f"; el gráfico usa velas de {TF_WORDS.get(chart_gran, chart_gran)} para ver el detalle."
+                if chart_gran and chart_gran.upper() != settings.candle_granularity.upper() else ".")]
+    saved = ((ctx or {}).get("analisis") or {}).get("lineas") or []
+    body = [x for x in saved if x and not x.startswith(("📐", "🤖"))]
+    if body:
+        lines += ["", "📐 AL ENTRAR (análisis guardado de la señal):"] + body
+    else:
+        lines.append("Sin análisis de entrada guardado para esta operación (se guarda desde el 2026-12-10).")
+    return lines
+
+
+def build_trade_email(t: Dict[str, Any], has_chart: bool,
+                      ctx: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str]:
+    """(asunto, html, texto) de una operación cerrada, explicada en palabras. `ctx`: análisis de entrada guardado."""
     pair, d = t["pair"], digits(t["pair"])
     buy = t["direction"] == "buy"
     side = _SIDE.get(t["direction"], t["direction"].upper())
@@ -138,7 +161,8 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool) -> Tuple[str, str, str
         rows.insert(5, ("Riesgo / Beneficio", f"1 : {abs(tp - entry) / abs(entry - sl):.2f}"))
 
     footer = f"Horas: {zona()}. Modo simulación (DRY_RUN): no se arriesga dinero real."
-    text = "\n".join([subject, "", story, ""] + [f"{k}: {v}" for k, v in rows] + ["", footer])
+    context = entry_context_lines(ctx, t.get("chart_gran"))
+    text = "\n".join([subject, "", story, ""] + [f"{k}: {v}" for k, v in rows] + context + ["", footer])
     color = UP if won else DOWN
     trs = "".join(f"<tr><td style='padding:4px 10px;color:{TEXT_SECONDARY};border-bottom:1px solid {GRID}'>{k}</td>"
                   f"<td style='padding:4px 10px;border-bottom:1px solid {GRID}'>{v}</td></tr>" for k, v in rows)
@@ -147,6 +171,7 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool) -> Tuple[str, str, str
 <p style="font-size:13px;margin:0 0 10px">{story}</p>
 {'<img src="cid:operacion" alt="Gráfico de la operación" style="width:100%;max-width:900px">' if has_chart else ''}
 <table style="border-collapse:collapse;font-size:13px;margin-top:8px">{trs}</table>
+<pre style="font-family:Arial,Helvetica,sans-serif;white-space:pre-wrap;font-size:13px">{escape(chr(10).join(context).strip())}</pre>
 <p style="font-size:12px;color:{TEXT_SECONDARY}">{footer}</p>
 </body></html>"""
     return subject, html, text
@@ -157,6 +182,7 @@ def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) ->
     try:
         minutes = t["duration_minutes"] or (t["closed_at"] - t["opened_at"]).total_seconds() / 60
         gran = trade_granularity(minutes)
+        t["chart_gran"] = gran
         candles = trade_candles(t["pair"], t["opened_at"], t["closed_at"], gran, now, fetch=fetch)
         if len(candles) >= 5:
             return {"operacion": plot_trade(t["pair"], candles, gran, t)}
@@ -167,7 +193,8 @@ def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) ->
 
 
 def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = None,
-                      load: Callable = load_order, fetch: Optional[Callable] = None, telegram=None) -> bool:
+                      load: Callable = load_order, fetch: Optional[Callable] = None, telegram=None,
+                      load_ctx: Optional[Callable] = None) -> bool:
     """
     Operación cerrada con gráfico por correo y, si se pasa `telegram`, también
     por Telegram (el mismo gráfico y la misma explicación). El gráfico se arma
@@ -180,9 +207,17 @@ def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = No
         return False
     now = now or datetime.now(timezone.utc)
     try:
-        t = trade_details(trade, load(trade.get("order_id")))
+        order = load(trade.get("order_id"))
+        t = trade_details(trade, order)
         images = _trade_chart(t, now, fetch)
-        subject, html, text = build_trade_email(t, has_chart=bool(images))
+        ctx = None
+        try:
+            if load_ctx is None:
+                from smc import load_context as load_ctx
+            ctx = load_ctx(order)
+        except Exception:
+            log.exception("No se pudo leer el análisis de entrada; se envía sin él")
+        subject, html, text = build_trade_email(t, has_chart=bool(images), ctx=ctx)
     except Exception:
         log.exception("No se pudo armar el aviso de la operación; se envía el aviso en texto")
         for target in ([email] if want_email else []) + ([telegram] if want_tg else []):

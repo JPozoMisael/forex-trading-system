@@ -13,7 +13,7 @@ import json
 import os
 import socket
 from datetime import datetime, date
-from typing import Any, Callable, Generator, Optional
+from typing import Any, Callable, Generator, List, Optional
 
 try:
     import redis
@@ -181,6 +181,22 @@ class EventBus:
             return json.loads(raw)
         except json.JSONDecodeError:
             return None
+
+    def push_json(self, key: str, value: Any, max_items: int) -> None:
+        """Agrega `value` al inicio de una lista y conserva solo los `max_items` más recientes."""
+        client = self.get_client()
+        client.lpush(key, _serialize(value))
+        client.ltrim(key, 0, max_items - 1)
+
+    def list_json(self, key: str) -> List[Any]:
+        """Elementos de una lista de push_json (el más reciente primero); los que no son JSON se omiten."""
+        out = []
+        for raw in self.get_client().lrange(key, 0, -1):
+            try:
+                out.append(json.loads(raw))
+            except (TypeError, json.JSONDecodeError):
+                continue
+        return out
 
     def ping(self) -> bool:
         if redis is None:

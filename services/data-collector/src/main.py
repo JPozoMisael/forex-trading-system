@@ -3,6 +3,7 @@ import signal
 import sys
 import time
 import os
+from datetime import datetime, timezone
 
 # Agregar la raíz del proyecto al PYTHONPATH
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
@@ -11,6 +12,7 @@ from shared.config import settings
 from shared.logger import get_logger
 from shared.bus import EventBus
 from shared.market_client import MarketDataClient
+from shared.data_lag import record_lag
 from db_writer import DBWriter
 
 log = get_logger(__name__)
@@ -102,9 +104,19 @@ def main():
                 if last_published.get(pair) == latest_candle.timestamp:
                     continue
 
+                first = pair not in last_published
                 bus.publish(f"{settings.channel_market_candle}:{pair}", latest_candle)
                 last_published[pair] = latest_candle.timestamp
-                log.info(f"🕯️ Vela cerrada {pair} {latest_candle.timestamp:%Y-%m-%d %H:%M} UTC close={latest_candle.close}")
+                lag_txt = ""
+                if not first:  # la primera de cada arranque viene del backfill: su atraso no mide al proveedor
+                    try:
+                        lag = record_lag(bus, pair, latest_candle.timestamp, latest_candle.granularity,
+                                         datetime.now(timezone.utc))
+                        lag_txt = f" | llegó {lag:.0f} min después del cierre"
+                    except Exception:
+                        log.exception(f"No se pudo anotar el atraso de {pair}")
+                log.info(f"🕯️ Vela cerrada {pair} {latest_candle.timestamp:%Y-%m-%d %H:%M} UTC "
+                         f"close={latest_candle.close}{lag_txt}")
 
             except Exception:
                 log.exception(f"Fallo recolectando {pair}, se continúa con el siguiente par")

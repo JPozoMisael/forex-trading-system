@@ -275,6 +275,24 @@ CREATE TABLE IF NOT EXISTS model_evaluations (
 );
 
 -- -------------------------------------------------------------------------------------
+-- 6c. signal_context — análisis por temporalidad (order blocks, liquidez, estructura) de
+--     cada señal avisada (escribe: monitoring · lee: aviso de cierre y balance semanal).
+--     Solo contexto y medición: el modelo no lo usa. Se une a orders por par, estrategia
+--     y orders.metadata->'signal'->>'timestamp'. Sin CHECK: es solo registro.
+-- -------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS signal_context (
+    pair          TEXT        NOT NULL,
+    strategy_name TEXT        NOT NULL,
+    signal_ts     TIMESTAMPTZ NOT NULL,                     -- timestamp de la señal, UTC
+    direction     TEXT,
+    entry_price   DOUBLE PRECISION,
+    flags         JSONB       NOT NULL DEFAULT '{}',        -- ob_favor, barrido_favor, tend_D... (para medir)
+    analisis      JSONB       NOT NULL DEFAULT '{}',        -- texto y niveles por temporalidad
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (pair, strategy_name, signal_ts)
+);
+
+-- -------------------------------------------------------------------------------------
 -- 7. backtest_runs — cada corrida de backtest/validación con su veredicto (fase 2 del plan).
 --    Guarda lo necesario para reproducirla: datos, periodo, parámetros y commit del código.
 -- -------------------------------------------------------------------------------------
@@ -445,4 +463,7 @@ VALUES (3, 'model_evaluations: lo que vio el modelo en cada vela, para el repaso
 ON CONFLICT (version) DO NOTHING;
 INSERT INTO schema_version (version, description)
 VALUES (4, 'Una orden activa por par y por grupo (modelo / práctica-prueba)')
+ON CONFLICT (version) DO NOTHING;
+INSERT INTO schema_version (version, description)
+VALUES (5, 'signal_context: order blocks, liquidez y estructura de cada señal, para medir')
 ON CONFLICT (version) DO NOTHING;

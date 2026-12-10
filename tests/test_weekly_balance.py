@@ -63,7 +63,29 @@ def test_maybe_send_marca_antes_y_no_repite():
     bus.get_json.side_effect = lambda k: store.get(k)
     bus.set_json.side_effect = lambda k, v: store.__setitem__(k, v)
     sent = []
-    send = lambda email, tg, now: sent.append(now)
+    send = lambda email, tg, now, bus: sent.append(now)
     assert maybe_send_weekly_balance(bus, None, None, NOW, send=send) == "2026-12-13"
     assert maybe_send_weekly_balance(bus, None, None, NOW + timedelta(minutes=1), send=send) is None
     assert len(sent) == 1
+
+
+def test_atraso_de_datos_resumen_y_texto():
+    from shared.data_lag import lag_minutes, record_lag, summarize
+
+    open_ = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
+    assert lag_minutes(open_, "H1", datetime(2026, 12, 10, 15, 7, tzinfo=UTC)) == 7
+    assert lag_minutes(open_.replace(tzinfo=None), "H1", datetime(2026, 12, 10, 14, 50, tzinfo=UTC)) == 0
+
+    pushed = []
+    bus = MagicMock()
+    bus.push_json.side_effect = lambda key, value, n: pushed.append((key, value, n))
+    assert record_lag(bus, "EUR_USD", open_, "H1", datetime(2026, 12, 10, 18, 5, tzinfo=UTC)) == 185
+    assert pushed[0][0] == "state:data_lag:EUR_USD" and pushed[0][1]["min"] == 185.0
+
+    entries = [{"min": m, "llego": (NOW - timedelta(days=1)).isoformat()} for m in [2, 3, 4, 5, 185]]
+    entries.append({"min": 999, "llego": (NOW - timedelta(days=9)).isoformat()})  # fuera de la semana
+    s = summarize(entries, NOW)
+    assert s == {"n": 5, "mediana": 4, "p90": 185, "peor": 185, "tardias": 1}
+    text = build_balance(pd.DataFrame(), NOW, {}, ["EUR_USD"], {"EUR_USD": entries, "XAU_USD": []})
+    assert "EUR/USD: normal 4 min" in text and "peor 3 h 05 min" in text and "1 de 5 velas" in text
+    assert "sin mediciones" in text

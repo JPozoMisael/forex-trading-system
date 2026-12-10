@@ -181,6 +181,8 @@ class Settings:
     key_strategy_state_prefix: str = "state:strategy:"
     key_daily_report_sent: str = "state:daily_report:last_sent"
     key_weekly_balance_sent: str = "state:weekly_balance:last_sent"
+    # Atraso de los datos: lista por par con cuántos minutos después del cierre llegó cada vela
+    key_data_lag_prefix: str = "state:data_lag:"
 
     # General
     log_level: str = os.getenv("LOG_LEVEL", "INFO")

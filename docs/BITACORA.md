@@ -10,10 +10,11 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 - El usuario casi no lee los reportes diarios; le interesan las señales. **`SEND_DAILY_REPORT=false`** (nuevo): no se envía el reporte, pero a las horas de `REPORT_TIMES` se sigue abriendo la práctica. **Hay que ponerlo en Dokploy.**
 - **Balance semanal de señales** (`weekly_balance.py`, domingo 16:00 local): responde "¿el sistema funciona?" en R, con modelo y práctica separados, chequeo de si las de mayor probabilidad rinden más y comparación con el backtest. Se le explicó al usuario que el modelo no aprende de sus operaciones (se entrenó una vez); el balance mide si lo aprendido se cumple en vivo.
 - Gráfico de señal: el título ahora dice la temporalidad ("velas de 1 hora"). Las prácticas salen solo a las horas del reporte; las del modelo, al cierre de cada vela H1.
-- Datos: medido el retraso de Dukascopy desde esta PC: ~3 h (incluso ticks), es el servidor gratuito. En producción el 2026-11-26 llegaba en minutos (el "~4 h" anotado antes era un error). Propuesto medir el retraso de forma continua: **pendiente** de decisión.
-- Order block: el usuario quiere que las operaciones se abran con un buen OB. Propuesto: definición fija en `config.yaml` → detector + dibujo en el gráfico → backtest → prácticas "OB" en vivo mientras tanto. **Pendiente**: que el usuario responda temporalidad, barrido de liquidez, entrada, stop y objetivo.
-- 253 tests pasan.
-- **Siguiente paso:** push; en Dokploy `SEND_DAILY_REPORT=false` y redeploy; revisar el primer balance del domingo 2026-12-13.
+- Datos: medido el retraso de Dukascopy desde esta PC: ~3 h (incluso ticks), es el servidor gratuito. En producción el 2026-11-26 llegaba en minutos (el "~4 h" anotado antes era un error). **Medición continua del retraso** (`shared/data_lag.py`): cada vela nueva anota cuánto tardó en llegar; el balance del domingo lo resume por par. Con 1–2 semanas se decide si Dukascopy sirve o hace falta MT5.
+- **Análisis por temporalidad en cada señal** (`smc.py`, pedido del usuario: las señales no explicaban OB, liquidez, entrada ni temporalidad). Definición acordada el 2026-12-10 (docstring de `smc.py`). D, H4, H1 y M15: tendencia, BOS/CHoCH, OB, FVG, zona, liquidez y barridos; entrada y a favor / en contra. Dibujado en el gráfico, guardado en `signal_context` (**esquema v5**, lo aplica `run_all.py` al desplegar) y repetido en el aviso de cierre ("AL ENTRAR"). El balance semanal compara el R con y sin OB / barrido / D+H4 a favor. Solo medición: el modelo no lo usa. Hoy (datos de esta PC) ningún par tenía un OB de 1 hora cerca del precio: con esta definición estricta no aparecen en cada señal.
+- Pendiente del OB: backtest del OB como estrategia propia y prácticas "OB" en vivo, cuando el balance muestre algo.
+- 263 tests pasan.
+- **Siguiente paso:** push y redeploy (verificar en el log `init_db` que aplicó la versión 5); revisar la próxima señal (análisis + gráfico) y el primer balance del domingo 2026-12-13.
 
 ## 2026-11-25 a 2026-12-07 (temporalidades, reintento del reporte, ideas a futuro) · DESKTOP-RQRNV1C
 

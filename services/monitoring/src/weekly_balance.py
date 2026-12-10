@@ -7,7 +7,8 @@ no cuentan):
   - modelo y práctica por separado: operaciones, % de aciertos, R promedio y R total,
     y lo de los últimos 7 días;
   - si las de mayor probabilidad rinden más que las de menor (¿el modelo distingue?);
-  - R promedio por instrumento frente al de la prueba final del backtest.
+  - R promedio por instrumento frente al de la prueba final del backtest;
+  - el atraso de los datos de la semana (shared/data_lag.py).
 
 Todo en R (resultado / riesgo): +1.5 = llegó al objetivo, -1 = tocó el stop. Con
 pocas operaciones se dice explícitamente que no alcanza para concluir.
@@ -38,6 +39,13 @@ MIN_POR_MITAD = 15    # operaciones por grupo para comparar probabilidad alta vs
 
 QUERY = ("SELECT pair, strategy_name, direction, r_multiple, metadata, closed_at FROM orders "
          "WHERE status = 'closed' AND strategy_name IS DISTINCT FROM %s ORDER BY closed_at")
+# Con lo que tenía a favor y en contra al entrar (signal_context, desde el esquema v5)
+QUERY_FLAGS = ("SELECT o.pair, o.strategy_name, o.direction, o.r_multiple, o.metadata, o.closed_at, sc.flags "
+               "FROM orders o LEFT JOIN signal_context sc ON sc.pair = o.pair "
+               "AND sc.strategy_name = COALESCE(o.strategy_name, '') "
+               "AND sc.signal_ts = (o.metadata->'signal'->>'timestamp')::timestamptz "
+               "WHERE o.status = 'closed' AND o.strategy_name IS DISTINCT FROM %s ORDER BY o.closed_at")
+MIN_FLAGS = 20  # operaciones con análisis guardado para empezar a comparar
 
 
 def _confidence(meta: Any) -> Optional[float]:
@@ -55,13 +63,15 @@ def _confidence(meta: Any) -> Optional[float]:
 def prepare(rows: pd.DataFrame) -> pd.DataFrame:
     """Operaciones con R conocido: columnas pair, tipo (modelo/práctica), r, prob, closed_at."""
     if rows.empty:
-        return pd.DataFrame(columns=["pair", "tipo", "r", "prob", "closed_at"])
+        return pd.DataFrame(columns=["pair", "tipo", "r", "prob", "closed_at", "buy", "flags"])
     df = pd.DataFrame({
         "pair": rows["pair"],
         "tipo": ["práctica" if s == PRACTICE_STRATEGY else "modelo" for s in rows["strategy_name"]],
         "r": pd.to_numeric(rows["r_multiple"], errors="coerce"),
         "prob": [_confidence(m) for m in rows.get("metadata", [None] * len(rows))],
         "closed_at": pd.to_datetime(rows["closed_at"], utc=True),
+        "buy": [str(d).lower() == "buy" for d in rows["direction"]],
+        "flags": [f if isinstance(f, dict) else None for f in (rows["flags"] if "flags" in rows else [None] * len(rows))],
     })
     return df.dropna(subset=["r"]).reset_index(drop=True)
 
@@ -105,8 +115,55 @@ def confidence_check(df: pd.DataFrame) -> str:
             f"menor: {rb:+.2f} R ({len(baja)}). {veredicto}.")
 
 
+def lag_lines(lags: Dict[str, List[Dict[str, Any]]], now: datetime) -> List[str]:
+    """Sección del atraso de los datos de la última semana, por par."""
+    from charts import display_name
+    from shared.data_lag import LATE_MINUTES, fmt_minutes, summarize
+
+    out = ["Atraso de los datos (últimos 7 días, desde que cierra la vela hasta que llega al sistema):"]
+    for pair, entries in lags.items():
+        s = summarize(entries, now)
+        if s is None:
+            out.append(f"• {display_name(pair)}: sin mediciones")
+            continue
+        out.append(f"• {display_name(pair)}: normal {fmt_minutes(s['mediana'])} · 9 de cada 10 en menos de "
+                   f"{fmt_minutes(s['p90'])} · peor {fmt_minutes(s['peor'])} · {s['tardias']} de {s['n']} velas "
+                   f"con más de {LATE_MINUTES} min")
+    return out
+
+
+def _favor_trends(f: Dict[str, Any], buy: bool) -> bool:
+    want = "alcista" if buy else "bajista"
+    return f.get("tend_D") == want and f.get("tend_H4") == want
+
+
+PATTERNS = [
+    ("Order block a favor", lambda f, buy: bool(f.get("ob_favor"))),
+    ("Barrido de liquidez a favor", lambda f, buy: bool(f.get("barrido_favor"))),
+    ("Diario y 4 horas a favor", _favor_trends),
+    ("Más cosas a favor que en contra", lambda f, buy: f.get("a_favor", 0) > f.get("en_contra", 0)),
+]
+
+
+def pattern_lines(df: pd.DataFrame) -> List[str]:
+    """¿Rinden más las operaciones que tenían OB, barrido o tendencias a favor al entrar?"""
+    d = df[df["flags"].notna()] if "flags" in df else df.iloc[0:0]
+    out = ["¿Ayudan el order block y la liquidez? (análisis guardado al entrar, modelo y práctica juntas)"]
+    if len(d) < MIN_FLAGS:
+        return out + [f"Aún pocas: hay {len(d)} operaciones cerradas con análisis; se compara desde {MIN_FLAGS}."]
+    for name, test in PATTERNS:
+        mask = [bool(test(f, b)) for f, b in zip(d["flags"], d["buy"])]
+        con, sin = d[mask], d[[not m for m in mask]]
+        sc, ss = stats(con), stats(sin)
+        txt_con = f"{sc['r_prom']:+.2f} R ({sc['n']})" if sc["n"] else "sin operaciones"
+        txt_sin = f"{ss['r_prom']:+.2f} R ({ss['n']})" if ss["n"] else "sin operaciones"
+        out.append(f"• {name}: con {txt_con} · sin {txt_sin}")
+    out.append("Con menos de 30 en cada grupo la diferencia puede ser suerte.")
+    return out
+
+
 def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Dict[str, float]]] = None,
-                  pairs: Optional[List[str]] = None) -> str:
+                  pairs: Optional[List[str]] = None, lags: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> str:
     from charts import display_name
 
     df = prepare(rows)
@@ -121,7 +178,7 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
             out.append(f"   → {muestra(s['n'])}")
         w = stats(semana[semana["tipo"] == tipo])
         out.append(f"   Últimos 7 días: {w['n']} operaciones" + (f" · {w['r_prom']:+.2f} R por operación" if w["n"] else ""))
-    out += ["", confidence_check(df), "", "Por instrumento (el backtest es lo que prometía el modelo):"]
+    out += ["", confidence_check(df), ""] + pattern_lines(df) + ["", "Por instrumento (el backtest es lo que prometía el modelo):"]
     for pair in pairs or sorted(set(df["pair"]) | set(refs)):
         parts = []
         for tipo, nombre in (("modelo", "modelo"), ("práctica", "práctica")):
@@ -131,6 +188,8 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
         if ref is not None:
             parts.append(f"backtest {ref:+.2f} R")
         out.append(f"• {display_name(pair)}: " + " · ".join(parts))
+    if lags:
+        out += [""] + lag_lines(lags, now)
     out += ["", "Cómo leerlo: si el R por operación se mantiene positivo mientras crecen las operaciones, el sistema "
             "funciona; si se va hacia cero o negativo, no. El modelo no cambia con los resultados: esto mide si "
             "lo que aprendió del pasado se cumple en vivo."]
@@ -142,10 +201,17 @@ def load_closed() -> pd.DataFrame:
 
     conn = psycopg2.connect(settings.postgres_dsn, connect_timeout=5)
     try:
-        with conn.cursor() as cur:
-            cur.execute(QUERY, (TEST_STRATEGY,))
-            cols = [c[0] for c in cur.description]
-            return pd.DataFrame(cur.fetchall(), columns=cols)
+        for query in (QUERY_FLAGS, QUERY):  # sin la tabla signal_context (esquema < v5): sin flags
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(query, (TEST_STRATEGY,))
+                    cols = [c[0] for c in cur.description]
+                    return pd.DataFrame(cur.fetchall(), columns=cols)
+            except Exception as e:
+                conn.rollback()
+                if query is QUERY:
+                    raise
+                log.warning(f"Balance sin el análisis de entrada (signal_context): {e}")
     finally:
         conn.close()
 
@@ -160,7 +226,16 @@ def due_week(now: datetime, last_sent: Optional[str], day: int, time_local: str)
     return None if last_sent == today else today
 
 
-def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: Optional[pd.DataFrame] = None) -> str:
+def load_lags(bus, pairs: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    try:
+        return {p: bus.list_json(f"{settings.key_data_lag_prefix}{p}") for p in pairs}
+    except Exception:
+        log.exception("No se pudo leer el atraso de los datos")
+        return {}
+
+
+def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: Optional[pd.DataFrame] = None,
+                        bus=None) -> str:
     from daily_report import backtest_refs
 
     now = now or datetime.now(timezone.utc)
@@ -169,7 +244,8 @@ def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: O
     from shared.config import load_trading_config
 
     pairs = (load_trading_config().get("produccion") or {}).get("activos") or None
-    text = build_balance(rows, now, refs, pairs)
+    lags = load_lags(bus, pairs or settings.forex_pairs) if bus is not None else None
+    text = build_balance(rows, now, refs, pairs, lags)
     for label, send in (("Telegram", lambda: telegram.send_message(text, markdown=False)),
                         ("correo", lambda: email.send_message("📊 Balance semanal de señales", text))):
         try:
@@ -190,12 +266,14 @@ def maybe_send_weekly_balance(bus, email, telegram, now: Optional[datetime] = No
         return None
     bus.set_json(key, {"fecha": day})
     log.info(f"📊 Enviando el balance semanal de señales ({day})...")
-    (send or send_weekly_balance)(email, telegram, now)
+    (send or send_weekly_balance)(email, telegram, now, bus=bus)
     return day
 
 
 def main():
     import argparse
+
+    from shared.bus import EventBus
 
     parser = argparse.ArgumentParser(description="Balance de las señales cerradas (modelo y práctica)")
     parser.add_argument("--enviar", action="store_true", help="enviarlo ahora por Telegram y correo")
@@ -204,11 +282,15 @@ def main():
         from email_alerts import EmailNotifier
         from telegram_alerts import TelegramNotifier
 
-        print(send_weekly_balance(EmailNotifier(), TelegramNotifier()))
+        print(send_weekly_balance(EmailNotifier(), TelegramNotifier(), bus=EventBus()))
     else:
         from daily_report import backtest_refs
 
-        print(build_balance(load_closed(), datetime.now(timezone.utc), backtest_refs()))
+        from shared.config import load_trading_config
+
+        pairs = (load_trading_config().get("produccion") or {}).get("activos") or settings.forex_pairs
+        print(build_balance(load_closed(), datetime.now(timezone.utc), backtest_refs(), pairs,
+                            load_lags(EventBus(), pairs)))
 
 
 if __name__ == "__main__":
