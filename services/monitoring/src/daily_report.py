@@ -919,7 +919,9 @@ def _load_pair(conn, pair: str, gran: str):
                     "ORDER BY closed_at", (pair, TEST_STRATEGY))
         closed = pd.DataFrame(cur.fetchall())
     is_side = closed["strategy_name"].isin(SIDE_STRATEGIES) if "strategy_name" in closed else pd.Series(False, index=closed.index)
-    practice = closed[is_side].reset_index(drop=True)
+    # La práctica OB (órdenes limitadas) se mide en el balance semanal, no en el reporte
+    practice = closed[closed["strategy_name"] == PRACTICE_STRATEGY].reset_index(drop=True) if "strategy_name" in closed \
+        else closed[is_side].reset_index(drop=True)
     closed = closed[~is_side].reset_index(drop=True)
     if not candles.empty:
         candles["timestamp"] = pd.to_datetime(candles["timestamp"], utc=True)

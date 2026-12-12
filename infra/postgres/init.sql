@@ -167,8 +167,17 @@ CREATE TABLE IF NOT EXISTS orders (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS r_multiple DOUBLE PRECISION
     GENERATED ALWAYS AS (CASE WHEN risk_amount > 0 THEN pnl / risk_amount END) STORED;
 
+-- v6: 'working' = orden limitada colocada que espera el precio. Si la restricción existe sin
+-- 'working' se reemplaza (la lista nueva incluye a la anterior: no puede fallar con filas viejas).
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'orders'::regclass AND conname = 'ck_orders_status'
+               AND pg_get_constraintdef(oid) NOT LIKE '%working%') THEN
+        ALTER TABLE orders DROP CONSTRAINT ck_orders_status;
+    END IF;
+END $$;
 SELECT pg_temp.agregar_restriccion('orders', 'ck_orders_status',
-    $c$CHECK (status IN ('pending','submitting','approved','rejected','filled','cancelled','closed'))$c$);
+    $c$CHECK (status IN ('pending','submitting','approved','rejected','working','filled','cancelled','closed'))$c$);
 SELECT pg_temp.agregar_restriccion('orders', 'ck_orders_direction', $c$CHECK (direction IN ('buy','sell'))$c$);
 SELECT pg_temp.agregar_restriccion('orders', 'fk_orders_signal',
     'FOREIGN KEY (signal_id) REFERENCES signals (id) ON DELETE SET NULL');
@@ -178,13 +187,20 @@ SELECT pg_temp.agregar_restriccion('orders', 'fk_orders_signal',
 -- Solo puede fallar en el INSERT de 'pending', nunca al avanzar de estado una orden existente.
 -- v4: la barrera va por grupo. El modelo tiene una orden activa por par y las operaciones de
 -- práctica/prueba (solo simulación, shared.models.SIDE_STRATEGIES) otra aparte, para que una
--- práctica abierta no bloquee una señal del modelo en el mismo par. Lista igual a SIDE_STRATEGIES.
+-- práctica abierta no bloquee una señal del modelo en el mismo par.
+-- v6: tres grupos (modelo = 0; prueba/práctica = 1, shared.models.SIDE_GROUP; práctica OB = 2,
+-- OB_GROUP) y la orden limitada en espera ('working') también cuenta como activa.
 DROP INDEX IF EXISTS ux_orders_un_activo_por_par;  -- v2: una sola por par, sin grupos
 DO $$
 BEGIN
+    IF EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'ux_orders_un_activo_por_par_grupo'
+               AND indexdef NOT LIKE '%working%') THEN
+        DROP INDEX ux_orders_un_activo_por_par_grupo;  -- v4: dos grupos y sin 'working'
+    END IF;
     CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_un_activo_por_par_grupo
-        ON orders (pair, (COALESCE(strategy_name, '') IN ('prueba', 'practica')))
-        WHERE status IN ('pending', 'submitting', 'filled');
+        ON orders (pair, (CASE WHEN COALESCE(strategy_name, '') IN ('prueba', 'practica') THEN 1
+                               WHEN COALESCE(strategy_name, '') IN ('practica_ob') THEN 2 ELSE 0 END))
+        WHERE status IN ('pending', 'submitting', 'working', 'filled');
 EXCEPTION WHEN unique_violation THEN
     RAISE WARNING 'No se creó ux_orders_un_activo_por_par_grupo: hay pares con varias órdenes activas del mismo grupo. Ciérralas o cancélalas y vuelve a ejecutar.';
 END $$;
@@ -466,4 +482,7 @@ VALUES (4, 'Una orden activa por par y por grupo (modelo / práctica-prueba)')
 ON CONFLICT (version) DO NOTHING;
 INSERT INTO schema_version (version, description)
 VALUES (5, 'signal_context: order blocks, liquidez y estructura de cada señal, para medir')
+ON CONFLICT (version) DO NOTHING;
+INSERT INTO schema_version (version, description)
+VALUES (6, 'Órdenes limitadas: estado working y grupo propio de la práctica OB en el índice de una por par')
 ON CONFLICT (version) DO NOTHING;

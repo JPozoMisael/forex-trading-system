@@ -5,6 +5,17 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-11 (órdenes limitadas y práctica OB) · DESKTOP-RQRNV1C
+
+- El usuario pidió entrar en el order block con órdenes limitadas. Hecho **solo en simulación** (DRY_RUN): MT5 las rechaza hasta implementarlas y probarlas con órdenes pendientes reales.
+- **Práctica OB** (`strategies/order_block.py`, estrategia `practica_ob`, reglas fijas en `config.yaml` → `practica_ob`): OB sin tocar de 1 hora a favor de la tendencia de 4 h, orden limitada en el borde, stop al otro borde + 0.1 ATR, objetivo 2R, vence a las 48 velas del OB. Se activa sola con `ENABLE_OB_PRACTICE=true` (por defecto) y DRY_RUN, además de `ACTIVE_STRATEGIES`. Con datos del último año: ~6 órdenes/mes por instrumento.
+- Circuito: señal con `order_type=limit` y `expires_at` → risk-manager (grupo propio) → execution-engine la deja `working` → la reconciliación la llena (aviso de orden ejecutada) o la cancela al vencer (aviso "orden limitada vencida"). **Esquema v6**: estado `working` e índice de una por par con tres grupos.
+- Detector de OB movido a `shared/smc_core.py` (lo usan monitoring y strategy-engine).
+- Balance semanal: "Práctica OB (orden limitada)" aparte; no entra en el chequeo de probabilidad.
+- Ojo (no corregido): el risk-manager rechaza señales con más de ~2 h desde la apertura de su vela. Si Dukascopy llega con 3 h de atraso (medido desde esta PC el 2026-12-07), se rechazan también las del modelo. Lo dirá la medición del atraso.
+- 273 tests pasan. No se pudo probar `init.sql` contra un Postgres (no hay Docker en esta PC): revisar en el log del redeploy que `init_db` aplique la versión 6 sin avisos.
+- **Siguiente paso:** commit + push y redeploy; ver la primera señal "LIMITADA" y su llenado o vencimiento.
+
 ## 2026-12-07 a 2026-12-10 (balance semanal, sin reporte diario) · DESKTOP-RQRNV1C
 
 - El usuario casi no lee los reportes diarios; le interesan las señales. **`SEND_DAILY_REPORT=false`** (nuevo): no se envía el reporte, pero a las horas de `REPORT_TIMES` se sigue abriendo la práctica. **Hay que ponerlo en Dokploy.**

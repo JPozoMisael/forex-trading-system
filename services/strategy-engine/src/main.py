@@ -27,6 +27,7 @@ from shared.models import Candle
 from strategies.base_strategy import BaseStrategy
 from strategies.ma_crossover import MACrossoverStrategy
 from strategies.mean_reversion import MeanReversionStrategy
+from strategies.order_block import OrderBlockPracticeStrategy
 from strategies.setups import SETUP_NAMES, SetupStrategy
 from signal_publisher import SignalPublisher
 
@@ -121,6 +122,18 @@ def build_strategies(names: List[str], models_dir: Path = MODELS_DIR) -> List[Ba
     return strategies
 
 
+def build_ob_practice(cfg: dict) -> Optional[BaseStrategy]:
+    """Práctica de order block con órdenes limitadas (config.yaml, practica_ob). Solo con DRY_RUN."""
+    if not settings.enable_ob_practice:
+        return None
+    if not settings.dry_run:
+        log.warning("Práctica OB desactivada: las órdenes limitadas solo existen en simulación (DRY_RUN=true).")
+        return None
+    activos = [p for p in (cfg.get("produccion") or {}).get("activos") or [] if p in settings.forex_pairs]
+    log.info(f"Práctica OB (órdenes limitadas) activa en {activos}")
+    return OrderBlockPracticeStrategy(activos, cfg.get("practica_ob") or {})
+
+
 def main():
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGTERM, _handle_shutdown)
@@ -128,6 +141,9 @@ def main():
     log.info("Iniciando strategy-engine...")
 
     strategies = build_strategies(settings.active_strategies)
+    ob = build_ob_practice(load_trading_config())  # además de ACTIVE_STRATEGIES (práctica, solo DRY_RUN)
+    if ob is not None:
+        strategies.append(ob)
     history_needed = max(s.lookback_window for s in strategies)
 
     bus = EventBus()

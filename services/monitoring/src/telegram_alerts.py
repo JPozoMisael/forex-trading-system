@@ -217,6 +217,10 @@ class TelegramNotifier:
         reason = alert.get("reason", "Violación de regla")
         pair = alert.get("pair", "N/A")
         strategy = alert.get("strategy", "N/A")
+        if alert.get("type") == "limit_expired":
+            self.send_message(f"⌛ Orden limitada vencida · {pair}\n{reason}\nNo se abrió nada: no hubo pérdida ni "
+                              "ganancia. El OB se dejó de esperar.", markdown=False)
+            return
 
         text = (
             f"⚠️ *ALERTA DE GESTIÓN DE RIESGO*\n"

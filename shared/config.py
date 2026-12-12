@@ -141,6 +141,8 @@ class Settings:
     # Operación de práctica en cada reporte: la de mayor probabilidad del modelo aunque no llegue
     # al umbral. Solo con DRY_RUN; se mide aparte y no mueve el balance simulado.
     enable_practice_trades: bool = _get_bool("ENABLE_PRACTICE_TRADES", "true")
+    # Práctica de order block con órdenes limitadas (config.yaml, practica_ob). Solo con DRY_RUN.
+    enable_ob_practice: bool = _get_bool("ENABLE_OB_PRACTICE", "true")
     # Balance semanal de señales (Telegram + correo): día (0=lunes … 6=domingo) y hora LOCAL
     enable_weekly_balance: bool = _get_bool("ENABLE_WEEKLY_BALANCE", "true")
     weekly_balance_day: int = int(os.getenv("WEEKLY_BALANCE_DAY", "6"))

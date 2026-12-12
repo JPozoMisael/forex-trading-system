@@ -32,7 +32,7 @@ ORDER BY id DESC
 LIMIT %(n)s
 """
 SIDE = {"buy": "COMPRA", "sell": "VENTA"}
-TYPE = {"practica": "práctica", "prueba": "prueba"}
+TYPE = {"practica": "práctica", "prueba": "prueba", "practica_ob": "práctica OB"}
 
 
 def fmt_row(r) -> str:

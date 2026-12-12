@@ -18,6 +18,7 @@ from shared.fx import get_pip_size, max_spread_pips
 from shared.logger import get_logger
 from shared.models import (
     ACTIVE_ORDER_STATUSES,
+    OB_GROUP,
     AccountSummary,
     OrderSide,
     RiskAssessment,
@@ -152,14 +153,18 @@ class RiskRulesEngine:
     def _reset_connection(self):
         self.close()
 
-    def get_active_pairs(self, include_side: bool = True) -> List[str]:
+    def get_active_pairs(self, include_side: bool = True, only: Optional[List[str]] = None) -> List[str]:
         """
-        Pares con órdenes activas (reservadas, enviándose o abiertas). Lanza excepción si la BD falla.
-        include_side=False no cuenta las de prueba/práctica: no bloquean las señales del modelo.
+        Pares con órdenes activas (reservadas, enviándose, limitadas en espera o abiertas). Lanza
+        excepción si la BD falla. include_side=False no cuenta las de prueba/práctica: no bloquean
+        las señales del modelo. `only`: solo las de esas estrategias (la práctica OB tiene su grupo).
         """
         query = "SELECT pair FROM orders WHERE status = ANY(%s)"
         params = [list(ACTIVE_ORDER_STATUSES)]
-        if not include_side:
+        if only is not None:
+            query += " AND strategy_name = ANY(%s)"
+            params.append(list(only))
+        elif not include_side:
             query += " AND (strategy_name IS NULL OR NOT strategy_name = ANY(%s))"
             params.append(SIDE_STRATEGIES)
         try:
@@ -180,7 +185,10 @@ class RiskRulesEngine:
 
     def assess(self, signal: Signal) -> RiskAssessment:
         try:
-            active_pairs = self.get_active_pairs(include_side=signal.strategy_name in SIDE_STRATEGIES)
+            if signal.strategy_name in OB_GROUP:
+                active_pairs = self.get_active_pairs(only=OB_GROUP)
+            else:
+                active_pairs = self.get_active_pairs(include_side=signal.strategy_name in SIDE_STRATEGIES)
             account = self.get_account()
             spec = self.get_symbol_spec(signal.pair)
         except Exception as e:

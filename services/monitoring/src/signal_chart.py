@@ -279,7 +279,8 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     time_ticks(ax, df.index, gran)
     style_axes(ax)
     price_tag(ax, df, pair)
-    kind = {"practica": " · práctica"}.get(sig.get("strategy_name") or "", "")
+    kind = {"practica": " · práctica", "practica_ob": " · práctica OB (orden limitada)"}.get(
+        sig.get("strategy_name") or "", "")
     tf = TF_NAMES.get(gran.upper(), gran)
     ax.set_title(f"{display_name(pair)} · velas de {tf} · señal de {'COMPRA' if buy else 'VENTA'}{kind}", loc="left",
                  fontsize=11.5, color=TEXT_PRIMARY, pad=10)

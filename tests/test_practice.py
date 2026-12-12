@@ -188,17 +188,20 @@ def test_practice_carries_factors():
 
 
 def test_db_unique_index_groups_match_side_strategies():
-    """El índice de 'una orden activa por par' separa modelo y práctica/prueba con la misma lista que el código."""
+    """El índice de 'una orden activa por par' separa modelo, práctica/prueba y práctica OB con las listas del código."""
     import re
     from pathlib import Path
 
-    from shared.models import SIDE_STRATEGIES
+    from shared.models import OB_GROUP, SIDE_GROUP
 
     sql = (Path(__file__).parent.parent / "infra" / "postgres" / "init.sql").read_text(encoding="utf-8")
-    m = re.search(r"ux_orders_un_activo_por_par_grupo\s+ON orders \(pair, \(COALESCE\(strategy_name, ''\) IN \(([^)]*)\)",
-                  sql)
+    m = re.search(r"ux_orders_un_activo_por_par_grupo\s+ON orders \(pair, \(CASE WHEN COALESCE\(strategy_name, ''\) "
+                  r"IN \(([^)]*)\) THEN 1\s+WHEN COALESCE\(strategy_name, ''\) IN \(([^)]*)\) THEN 2", sql)
     assert m, "no se encontró el índice por grupo en init.sql"
-    assert sorted(x.strip(" '") for x in m.group(1).split(",")) == sorted(SIDE_STRATEGIES)
+    assert sorted(x.strip(" '") for x in m.group(1).split(",")) == sorted(SIDE_GROUP)
+    assert sorted(x.strip(" '") for x in m.group(2).split(",")) == sorted(OB_GROUP)
+    idx = sql[m.start():m.start() + 400]
+    assert "'working'" in idx  # la orden limitada en espera cuenta como activa
     assert "DROP INDEX IF EXISTS ux_orders_un_activo_por_par;" in sql
 
 

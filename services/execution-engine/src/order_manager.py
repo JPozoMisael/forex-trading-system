@@ -4,6 +4,8 @@ Gestor de órdenes: ejecuta en el broker las órdenes reservadas por el risk-man
 Flujo idempotente por orden (fila en la tabla `orders`):
     pending  --claim-->  submitting  --broker OK-->  filled  --SL/TP-->  closed
                                      --broker KO-->  rejected
+    (limitada)                       --colocada-->   working  --precio llega-->  filled
+                                                              --vence-->         cancelled
 
 `claim` es un UPDATE condicional: si el mensaje llega dos veces (reintento de
 Redis Streams tras un reinicio) la segunda vez no hace nada, así una orden
@@ -17,7 +19,7 @@ from psycopg2.extras import RealDictCursor
 
 from shared.config import settings
 from shared.logger import get_logger
-from shared.models import OrderExecution, OrderRequest, OrderStatus
+from shared.models import OrderExecution, OrderRequest, OrderStatus, OrderType
 
 from brokers import Broker
 
@@ -57,14 +59,24 @@ class OrderRepository:
         )
         return bool(rows)
 
-    def mark_filled(self, order_id: int, ticket: str, price: float, sl: float, tp: float, lots: float, units: int):
+    def mark_filled(self, order_id: int, ticket: str, price: float, sl: float, tp: float, lots: float, units: int,
+                    opened_at: Optional[datetime] = None):
+        """`opened_at`: cuándo se llenó (orden limitada: la vela en que el precio llegó); por defecto ahora."""
         self._execute(
             """
             UPDATE orders SET status = 'filled', broker_ticket = %s, entry_price = %s, stop_loss = %s,
-                   take_profit = %s, volume_lots = %s, units = %s, opened_at = now(), updated_at = now()
+                   take_profit = %s, volume_lots = %s, units = %s, opened_at = COALESCE(%s, now()), updated_at = now()
             WHERE id = %s;
             """,
-            (ticket, price, sl, tp, lots, units, order_id),
+            (ticket, price, sl, tp, lots, units, opened_at, order_id),
+        )
+
+    def mark_working(self, order_id: int, ticket: str):
+        """Orden limitada colocada: espera a que el precio llegue (la vigila la reconciliación)."""
+        self._execute(
+            "UPDATE orders SET status = 'working', broker_ticket = %s, updated_at = now() "
+            "WHERE id = %s AND status = 'submitting';",
+            (ticket, order_id),
         )
 
     def mark_failed(self, order_id: int, status: OrderStatus, error: str):
@@ -118,6 +130,9 @@ class OrderManager:
         if age > settings.order_max_age_seconds:
             return self._fail(req, OrderStatus.CANCELLED, f"Orden expirada ({int(age)}s desde la aprobación)")
 
+        if req.order_type == OrderType.LIMIT:
+            return self._place_limit(req)
+
         try:
             result = self.broker.market_order(req)
         except Exception:
@@ -151,6 +166,36 @@ class OrderManager:
             f"{lots} lotes @ {result['price']} | SL={result['sl']} TP={result['tp']} | Ticket={result['ticket']}"
         )
         return execution
+
+    def _place_limit(self, req: OrderRequest) -> Optional[OrderExecution]:
+        """
+        Coloca la orden limitada. Si queda en espera no se publica nada (el aviso llega cuando se
+        llene o venza, desde la reconciliación); si el precio ya estaba del lado del límite se llena
+        al instante y sigue como una orden normal.
+        """
+        try:
+            result = self.broker.place_limit(req)
+        except Exception:
+            log.exception(f"Excepción colocando la orden limitada #{req.order_id}; se resolverá en la reconciliación")
+            return None
+        if not result.get("ok"):
+            return self._fail(req, OrderStatus.REJECTED, result.get("error", "error desconocido"))
+        if not result.get("filled"):
+            self.repo.mark_working(req.order_id, result["ticket"])
+            exp = f" hasta {req.expires_at:%d/%m %H:%M} UTC" if req.expires_at else ""
+            log.info(f"⏳ [{self.broker.mode.upper()}] Orden limitada #{req.order_id} colocada: {req.pair} "
+                     f"{req.direction.value.upper()} {req.volume_lots} lotes @ {req.entry_price}{exp} | "
+                     f"SL={req.stop_loss} TP={req.take_profit}")
+            return None
+        lots = float(result.get("volume") or req.volume_lots)
+        units = int(round(req.units * lots / req.volume_lots))
+        self.repo.mark_filled(req.order_id, result["ticket"], result["price"], result["sl"], result["tp"], lots, units)
+        log.info(f"⚡ [{self.broker.mode.upper()}] Orden limitada #{req.order_id} llenada al colocarla @ {result['price']}")
+        return OrderExecution(
+            order_id=req.order_id, pair=req.pair, direction=req.direction, units=units, volume_lots=lots,
+            entry_price=result["price"], stop_loss=result["sl"], take_profit=result["tp"], status=OrderStatus.FILLED,
+            broker_ticket=result["ticket"], strategy_name=req.strategy_name, metadata={"mode": self.broker.mode},
+        )
 
     def _fail(self, req: OrderRequest, status: OrderStatus, error: str) -> OrderExecution:
         log.warning(f"Orden #{req.order_id} {status.value}: {error}")

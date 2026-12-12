@@ -13,7 +13,14 @@ TEST_STRATEGY = "prueba"
 # Operación de práctica de cada reporte (la de mayor probabilidad aunque no llegue al umbral):
 # se mide aparte del modelo y tampoco mueve el balance simulado ni bloquea sus señales.
 PRACTICE_STRATEGY = "practica"
-SIDE_STRATEGIES = [TEST_STRATEGY, PRACTICE_STRATEGY]
+# Práctica de order block (strategy-engine, strategies/order_block.py): orden LIMITADA en la zona
+# del OB. Solo simulación; se mide aparte y tiene su propio "una por par" (no la bloquean las otras).
+OB_PRACTICE_STRATEGY = "practica_ob"
+SIDE_STRATEGIES = [TEST_STRATEGY, PRACTICE_STRATEGY, OB_PRACTICE_STRATEGY]
+# Grupos de "una orden activa por par" (índice ux_orders_un_activo_por_par_grupo de init.sql):
+# el modelo, la prueba/práctica y la práctica OB. Las listas deben coincidir con el índice.
+SIDE_GROUP = [TEST_STRATEGY, PRACTICE_STRATEGY]
+OB_GROUP = [OB_PRACTICE_STRATEGY]
 
 
 class SignalDirection(str, Enum):
@@ -33,13 +40,14 @@ class OrderStatus(str, Enum):
     SUBMITTING = "submitting"  # el execution-engine la está enviando al broker
     APPROVED = "approved"
     REJECTED = "rejected"
+    WORKING = "working"        # orden limitada colocada, esperando que el precio llegue
     FILLED = "filled"          # posición abierta en el broker
     CANCELLED = "cancelled"
     CLOSED = "closed"
 
 
 # Estados que cuentan como posición activa (para límites de riesgo).
-ACTIVE_ORDER_STATUSES = ("pending", "submitting", "filled")
+ACTIVE_ORDER_STATUSES = ("pending", "submitting", "working", "filled")
 
 
 class OrderType(str, Enum):
@@ -71,6 +79,9 @@ class Signal(BaseModel):
     entry_price: Optional[float] = None
     stop_loss: Optional[float] = None
     take_profit: Optional[float] = None
+    # "limit": entry_price es el precio límite; la orden espera hasta expires_at (solo simulación)
+    order_type: OrderType = OrderType.MARKET
+    expires_at: Optional[datetime] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
     model_config = {"extra": "ignore"}
@@ -117,6 +128,7 @@ class OrderRequest(BaseModel):
     units: int = Field(gt=0)
     volume_lots: float = Field(gt=0)
     order_type: OrderType = OrderType.MARKET
+    expires_at: Optional[datetime] = None  # órdenes limitadas: se cancelan si no se llenan antes
     entry_price: Optional[float] = None
     stop_loss: Optional[float] = None
     take_profit: Optional[float] = None

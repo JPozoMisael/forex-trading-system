@@ -4,11 +4,15 @@ Adaptadores de broker para el execution-engine.
   - MT5Broker: XM (o cualquier broker MT5), cuenta demo o real.
   - SimulatedBroker: paper trading con los precios reales guardados en la BD.
 
+Órdenes limitadas (place_limit / limit_status): solo el simulador. MT5 las rechaza
+(fail-closed) hasta que se implementen y prueben con órdenes pendientes reales.
+
 Ambos exponen la misma interfaz, así el resto del servicio (ejecución,
 reconciliación, snapshot de cuenta) no sabe contra cuál está operando.
 """
 import uuid
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Set
 
 import psycopg2
@@ -20,6 +24,34 @@ from shared.logger import get_logger
 from shared.models import SIDE_STRATEGIES, AccountSummary, OrderRequest, OrderSide, SymbolSpec
 
 log = get_logger(__name__)
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _parse_ts(v: Any) -> Optional[datetime]:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return _utc(v)
+    try:
+        return _utc(datetime.fromisoformat(str(v).replace("Z", "+00:00")))
+    except ValueError:
+        return None
+
+
+def _signal_meta(row: Dict[str, Any]) -> Dict[str, Any]:
+    """La señal original guardada en orders.metadata (la escribe el risk-manager al reservar)."""
+    meta = row.get("metadata") or {}
+    if isinstance(meta, str):
+        import json
+
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            return {}
+    return (meta or {}).get("signal") or {}
 
 
 def order_comment(order_id: int) -> str:
@@ -54,6 +86,17 @@ class Broker(ABC):
     @abstractmethod
     def find_position_by_order(self, order_id: int) -> Optional[Dict[str, Any]]:
         """Busca la posición abierta para una orden cuyo envío quedó a medias."""
+
+    def place_limit(self, req: OrderRequest) -> Dict[str, Any]:
+        """
+        Coloca una orden limitada. {"ok", "ticket", "filled", "error"}; si el precio ya está
+        del lado del límite se llena al instante: {"filled": True, "price", "sl", "tp", "volume"}.
+        """
+        return {"ok": False, "error": "Órdenes limitadas solo en simulación (DRY_RUN); este broker no las soporta"}
+
+    def limit_status(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Orden limitada en espera: {"fill": precio, "at": cuándo}, {"cancel": motivo} o None si sigue."""
+        return {"cancel": "Este broker no soporta órdenes limitadas"}
 
     def close(self):
         pass
@@ -206,6 +249,51 @@ class SimulatedBroker(Broker):
             "volume": req.volume_lots,
         }
 
+    def place_limit(self, req: OrderRequest) -> Dict[str, Any]:
+        price = self._last_close(req.pair)
+        if price is None or req.entry_price is None or req.stop_loss is None or req.take_profit is None:
+            return {"ok": False, "error": "Sin precio en BD o la orden limitada no trae precio, SL o TP"}
+        if req.expires_at is not None and _utc(req.expires_at) <= datetime.now(timezone.utc):
+            return {"ok": False, "error": "La orden limitada ya venció antes de colocarse"}
+        half_spread = instrument_costs(req.pair)["spread_pips"] * get_pip_size(req.pair) / 2
+        buy = req.direction == OrderSide.BUY
+        fill = price + half_spread if buy else price - half_spread
+        if (buy and fill <= req.entry_price) or (not buy and fill >= req.entry_price):
+            # El precio ya está del lado del límite: se llena ahora, a un precio igual o mejor
+            if not ((req.stop_loss < fill < req.take_profit) if buy else (req.take_profit < fill < req.stop_loss)):
+                return {"ok": False, "error": "El precio actual ya está fuera del stop o del objetivo"}
+            return {"ok": True, "filled": True, "ticket": f"SIM_{uuid.uuid4().hex[:8].upper()}",
+                    "price": round(fill, 5), "sl": req.stop_loss, "tp": req.take_profit, "volume": req.volume_lots}
+        return {"ok": True, "filled": False, "ticket": f"SIM_LMT_{uuid.uuid4().hex[:8].upper()}"}
+
+    def limit_status(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Recorre las velas posteriores a la de la señal: se llena al precio límite cuando el
+        precio de ejecución lo alcanza (compra: el ask = medio + medio spread baja hasta el
+        límite; venta: el bid sube hasta él). Vence si llega expires_at sin llenarse.
+        """
+        sig = _signal_meta(row)
+        since = _parse_ts(sig.get("timestamp")) or _utc(row.get("created_at") or datetime.now(timezone.utc))
+        expires = _parse_ts(sig.get("expires_at"))
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT timestamp, high, low FROM candles WHERE pair = %s AND granularity = %s AND timestamp > %s "
+                "ORDER BY timestamp ASC;",
+                (row["pair"], settings.candle_granularity, since),
+            )
+            candles = cur.fetchall()
+        limit = float(row["entry_price"])
+        half_spread = instrument_costs(row["pair"])["spread_pips"] * get_pip_size(row["pair"]) / 2
+        buy = row["direction"] == OrderSide.BUY.value
+        for c in candles:
+            if expires is not None and _utc(c["timestamp"]) >= expires:
+                break
+            if (buy and c["low"] + half_spread <= limit) or (not buy and c["high"] - half_spread >= limit):
+                return {"fill": limit, "at": c["timestamp"]}
+        if expires is not None and datetime.now(timezone.utc) >= expires:
+            return {"cancel": f"Vencida: el precio no llegó a {limit} antes del {expires:%d/%m %H:%M} UTC"}
+        return None
+
     def open_tickets(self) -> Set[str]:
         return set()  # se determina vela a vela en closed_result()
 
@@ -223,11 +311,15 @@ class SimulatedBroker(Broker):
 
         is_buy = row["direction"] == OrderSide.BUY.value
         sl, tp = row["stop_loss"], row["take_profit"]
+        # Orden limitada: en la vela en que se llenó no se sabe si el objetivo llegó antes o después
+        # de la entrada; solo cuenta el stop (criterio conservador, como SL y TP en la misma vela)
+        limit_fill = _signal_meta(row).get("order_type") == "limit"
         for c in candles:
+            first = limit_fill and _utc(c["timestamp"]) == _utc(row["opened_at"])
             if is_buy:
-                hit = ("sl", sl) if c["low"] <= sl else ("tp", tp) if c["high"] >= tp else None
+                hit = ("sl", sl) if c["low"] <= sl else ("tp", tp) if c["high"] >= tp and not first else None
             else:
-                hit = ("sl", sl) if c["high"] >= sl else ("tp", tp) if c["low"] <= tp else None
+                hit = ("sl", sl) if c["high"] >= sl else ("tp", tp) if c["low"] <= tp and not first else None
             if hit:
                 reason, exit_price = hit
                 diff = exit_price - row["entry_price"] if is_buy else row["entry_price"] - exit_price

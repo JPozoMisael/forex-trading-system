@@ -64,7 +64,7 @@ Flujo: `data-collector` → `strategy-engine` → `risk-manager` → `execution-
 
 Código compartido en `shared/`: `config.py` (toda la config sale de aquí vía `settings`), `bus.py` (`EventBus` sobre Redis Streams con grupos de consumidores), `models.py` (Pydantic: `Signal`, `OrderRequest`, `AccountSummary`, `SymbolSpec`…), `fx.py` (pips y conversión a USD), `mt5_client.py`, `market_client.py` (interfaz `MarketDataClient`).
 
-Ciclo de una orden en BD: `pending` → `submitting` → `filled` → `closed` (o `rejected` / `cancelled`). Esquema v2 en `infra/postgres/init.sql` (idempotente, TimescaleDB opcional; referencia en `docs/BASE_DE_DATOS.md`). Los cambios se hacen en `init.sql` manteniéndolo idempotente y subiendo `schema_version`; leer las reglas de esa guía antes (precios en DOUBLE PRECISION, nada de CHECK que pueda fallar al marcar filled/closed).
+Ciclo de una orden en BD: `pending` → `submitting` → `filled` → `closed` (o `rejected` / `cancelled`). Orden limitada (solo simulación, práctica OB): `submitting` → `working` (espera el precio) → `filled`, o `cancelled` al vencer; MT5 las rechaza. Esquema v2 en `infra/postgres/init.sql` (idempotente, TimescaleDB opcional; referencia en `docs/BASE_DE_DATOS.md`). Los cambios se hacen en `init.sql` manteniéndolo idempotente y subiendo `schema_version`; leer las reglas de esa guía antes (precios en DOUBLE PRECISION, nada de CHECK que pueda fallar al marcar filled/closed).
 
 ### Convenciones
 

@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirna
 
 from shared.config import settings
 from shared.logger import get_logger
-from shared.models import PRACTICE_STRATEGY, TEST_STRATEGY
+from shared.models import OB_PRACTICE_STRATEGY, PRACTICE_STRATEGY, TEST_STRATEGY
 from shared.timefmt import fmt_fecha, to_local
 
 log = get_logger(__name__)
@@ -60,13 +60,16 @@ def _confidence(meta: Any) -> Optional[float]:
         return None
 
 
+TIPOS = {PRACTICE_STRATEGY: "práctica", OB_PRACTICE_STRATEGY: "práctica OB"}
+
+
 def prepare(rows: pd.DataFrame) -> pd.DataFrame:
     """Operaciones con R conocido: columnas pair, tipo (modelo/práctica), r, prob, closed_at."""
     if rows.empty:
         return pd.DataFrame(columns=["pair", "tipo", "r", "prob", "closed_at", "buy", "flags"])
     df = pd.DataFrame({
         "pair": rows["pair"],
-        "tipo": ["práctica" if s == PRACTICE_STRATEGY else "modelo" for s in rows["strategy_name"]],
+        "tipo": [TIPOS.get(s, "modelo") for s in rows["strategy_name"]],
         "r": pd.to_numeric(rows["r_multiple"], errors="coerce"),
         "prob": [_confidence(m) for m in rows.get("metadata", [None] * len(rows))],
         "closed_at": pd.to_datetime(rows["closed_at"], utc=True),
@@ -100,7 +103,7 @@ def _line(nombre: str, s: Dict[str, Any]) -> str:
 
 def confidence_check(df: pd.DataFrame) -> str:
     """¿Las de mayor probabilidad rinden más? Divide en dos mitades por la probabilidad con que se abrieron."""
-    d = df.dropna(subset=["prob"])
+    d = df[df["tipo"] != "práctica OB"].dropna(subset=["prob"])  # la práctica OB no tiene probabilidad propia
     if len(d) < 2 * MIN_POR_MITAD:
         return (f"¿Distingue las buenas de las malas? Aún no se sabe: hacen falta {2 * MIN_POR_MITAD} "
                 f"operaciones con probabilidad registrada (hay {len(d)}).")
@@ -171,7 +174,7 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
     semana = df[df["closed_at"] >= pd.Timestamp(now - timedelta(days=7))]
     out = [f"📊 Balance de señales · {fmt_fecha(now)}",
            "Todas las operaciones cerradas desde el inicio, en R (+1.5 = objetivo, −1 = stop).", ""]
-    for tipo, nombre in (("modelo", "Modelo"), ("práctica", "Práctica")):
+    for tipo, nombre in (("modelo", "Modelo"), ("práctica", "Práctica"), ("práctica OB", "Práctica OB (orden limitada)")):
         s = stats(df[df["tipo"] == tipo])
         out.append(_line(nombre, s))
         if s["n"]:
@@ -181,7 +184,7 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
     out += ["", confidence_check(df), ""] + pattern_lines(df) + ["", "Por instrumento (el backtest es lo que prometía el modelo):"]
     for pair in pairs or sorted(set(df["pair"]) | set(refs)):
         parts = []
-        for tipo, nombre in (("modelo", "modelo"), ("práctica", "práctica")):
+        for tipo, nombre in (("modelo", "modelo"), ("práctica", "práctica"), ("práctica OB", "práctica OB")):
             s = stats(df[(df["pair"] == pair) & (df["tipo"] == tipo)])
             parts.append(f"{nombre} {s['r_prom']:+.2f} R ({s['n']})" if s["n"] else f"{nombre} sin operaciones")
         ref = (refs.get(pair) or {}).get("expectativa_r")

@@ -292,3 +292,25 @@ produccion:
     EUR_USD: {operaciones_mes: 2.1, expectativa_r: 0.03, profit_factor: 1.04, retorno_pct: 1.8, buy_hold_pct: 5.3}
     USD_JPY: {operaciones_mes: 1.9, expectativa_r: 0.11, profit_factor: 1.17, retorno_pct: 7.2, buy_hold_pct: 3.3}
     XAU_USD: {operaciones_mes: 2.6, expectativa_r: 0.13, profit_factor: 1.17, retorno_pct: 7.2, buy_hold_pct: 103.4}
+
+# Práctica de order block con ORDEN LIMITADA (strategy-engine, strategies/order_block.py).
+# Fijado el 2026-12-11, antes de ver resultados. Es PRÁCTICA, no una estrategia validada:
+# solo con DRY_RUN (simulación), se mide aparte ("práctica OB" en el balance semanal) y no
+# mueve el balance simulado. Para pasar a ser estrategia hay que pre-registrar un backtest
+# con el protocolo de siempre (sería la prueba 43).
+#   - OB: la definición de shared/smc_core.py (impulso >= 2 ATR en <= 3 velas del mismo
+#     color que cierra más allá del máximo/mínimo de 20; deja de valer si una vela cierra
+#     al otro lado). Solo OB SIN TOCAR, a favor de la tendencia de 4 horas (velas H1
+#     agrupadas; regla precio > EMA 50 > EMA 200) y formados hace como mucho
+#     edad_max_velas velas.
+#   - Entrada: orden limitada en el borde del OB más cercano al precio (compra: el máximo
+#     de la vela OB; venta: el mínimo).
+#   - Stop: el otro borde del OB más buffer_stop_atr ATR. Objetivo: rr veces el riesgo.
+#   - La orden vence cuando el OB cumple edad_max_velas sin que el precio llegue.
+#   - Una por OB y una activa por par (grupo propio: no la bloquean modelo ni práctica).
+practica_ob:
+  temporalidad: H1
+  edad_max_velas: 48
+  buffer_stop_atr: 0.1
+  rr: 2.0
+  exigir_tendencia_h4: true

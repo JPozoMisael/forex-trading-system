@@ -4,6 +4,8 @@ Módulo de Reconciliación y Sincronización de Posiciones.
 La fuente de verdad es el BROKER, no la BD. En cada ciclo:
   1. Cancela órdenes 'pending' que nunca llegaron a ejecutarse.
   2. Resuelve órdenes 'submitting' que quedaron a medias (caída durante el envío).
+  2b. Órdenes limitadas en espera ('working'): las marca llenadas cuando el precio llega
+      (y avisa como orden ejecutada) o las cancela al vencer (y avisa).
   3. Cancela posiciones abiertas en otro modo (p.ej. al pasar de simulación a MT5).
   4. Detecta posiciones cerradas en el broker (SL, TP, cierre manual, stop out),
      registra el PnL real y emite el evento de trade cerrado.
@@ -16,7 +18,7 @@ from shared.bus import EventBus
 from shared.config import settings
 from shared.fx import get_pip_size
 from shared.logger import get_logger
-from shared.models import OrderSide, OrderStatus, TradeResult
+from shared.models import OrderExecution, OrderSide, OrderStatus, TradeResult
 
 from brokers import Broker
 from order_manager import OrderRepository
@@ -47,6 +49,7 @@ class OrderReconciliation:
     def reconcile_orders(self):
         self._expire_pending()
         self._resolve_submitting()
+        self._check_working()
 
         filled = self.repo.rows_with_status(OrderStatus.FILLED.value)
         current = [r for r in filled if r["execution_mode"] == self.broker.mode]
@@ -68,6 +71,39 @@ class OrderReconciliation:
         for ticket in open_tickets - known - self._alerted_orphans:
             self._alerted_orphans.add(ticket)
             self._alert("orphan_position", f"Posición {ticket} con el magic del sistema no está en la BD; revísala en MT5")
+
+    def _check_working(self):
+        for row in self.repo.rows_with_status(OrderStatus.WORKING.value):
+            if row["execution_mode"] != self.broker.mode:
+                self.repo.mark_failed(row["id"], OrderStatus.CANCELLED,
+                                      f"Orden limitada de modo '{row['execution_mode']}'; ahora se opera en '{self.broker.mode}'")
+                continue
+            try:
+                st = self.broker.limit_status(row)
+            except Exception:
+                log.exception(f"No se pudo revisar la orden limitada #{row['id']}")
+                continue
+            if not st:
+                continue
+            if "cancel" in st:
+                self.repo.mark_failed(row["id"], OrderStatus.CANCELLED, st["cancel"])
+                self._alert("limit_expired", f"Orden limitada #{row['id']} ({row['pair']}, {row.get('strategy_name')}) "
+                                             f"cancelada: {st['cancel']}", row["pair"])
+                continue
+            self.repo.mark_filled(row["id"], row["broker_ticket"], st["fill"], row["stop_loss"], row["take_profit"],
+                                  row["volume_lots"], row["units"], opened_at=st["at"])
+            log.info(f"⚡ [{self.broker.mode.upper()}] Orden limitada #{row['id']} llenada: {row['pair']} "
+                     f"{row['direction'].upper()} @ {st['fill']} (vela {st['at']})")
+            try:
+                self.bus.publish(settings.channel_orders_executed, OrderExecution(
+                    order_id=row["id"], pair=row["pair"], direction=OrderSide(row["direction"]), units=int(row["units"]),
+                    volume_lots=float(row["volume_lots"]), entry_price=float(st["fill"]),
+                    stop_loss=row["stop_loss"], take_profit=row["take_profit"], status=OrderStatus.FILLED,
+                    broker_ticket=row["broker_ticket"], strategy_name=row.get("strategy_name") or "desconocida",
+                    metadata={"mode": self.broker.mode, "limitada": True},
+                ))
+            except Exception:
+                log.exception("No se pudo publicar la ejecución de la orden limitada")
 
     def _expire_pending(self):
         for row in self.repo.rows_with_status(OrderStatus.PENDING.value, older_than_seconds=settings.order_max_age_seconds + 60):

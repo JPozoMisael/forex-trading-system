@@ -82,6 +82,8 @@ def main():
                     stop_loss=assessment.stop_loss,
                     take_profit=assessment.take_profit,
                     strategy_name=sig.strategy_name,
+                    order_type=sig.order_type,
+                    expires_at=sig.expires_at,
                     signal_timestamp=sig.timestamp,
                     metadata={
                         "risk_assessment": assessment.model_dump(),

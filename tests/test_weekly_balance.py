@@ -41,7 +41,7 @@ def test_balance_separa_modelo_practica_y_compara_con_backtest():
     text = build_balance(rows, NOW, {"USD_JPY": {"expectativa_r": 0.11}}, ["USD_JPY", "XAU_USD"])
     assert "Modelo: 1 operaciones" in text and "Práctica: 2 operaciones" in text
     assert "aún pocas para concluir" in text
-    assert "USD/JPY: modelo +1.50 R (1) · práctica +0.25 R (2) · backtest +0.11 R" in text
+    assert "USD/JPY: modelo +1.50 R (1) · práctica +0.25 R (2) · práctica OB sin operaciones · backtest +0.11 R" in text
     assert "modelo sin operaciones · práctica sin operaciones" in text  # XAU_USD
     assert "Últimos 7 días: 1 operaciones" in text  # la del modelo; las de práctica son de hace 10 días
 

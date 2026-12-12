@@ -184,6 +184,10 @@ class EmailNotifier:
         reason = alert.get("reason", "Violación de regla")
         pair = alert.get("pair", "N/A")
         strategy = alert.get("strategy", "N/A")
+        if alert.get("type") == "limit_expired":
+            self.send_message(f"[Orden limitada vencida] {pair}",
+                              f"{reason}\nNo se abrió nada: no hubo pérdida ni ganancia. El OB se dejó de esperar.")
+            return
 
         subject = f"[Alerta de Riesgo] {pair} bloqueada"
         body = (
@@ -198,6 +202,7 @@ class EmailNotifier:
 
 
 _ORDER_STATUS_ES = {"FILLED": "ABIERTA", "REJECTED": "RECHAZADA", "CANCELLED": "CANCELADA"}
+_KIND = {"practica": " · práctica", "prueba": " · prueba", "practica_ob": " · práctica OB"}
 _SIDE_ES = {"BUY": "COMPRA", "SELL": "VENTA"}
 
 
@@ -210,7 +215,9 @@ def order_executed_message(order: Dict[str, Any]):
     raw_status = str(order.get("status", "filled")).upper()
     status = _ORDER_STATUS_ES.get(raw_status, raw_status)
     strategy = order.get("strategy_name") or ""
-    kind = " · práctica" if strategy == "practica" else (" · prueba" if strategy == "prueba" else "")
+    kind = _KIND.get(strategy, "")
+    if (order.get("metadata") or {}).get("limitada") and raw_status == "FILLED":
+        kind += " · orden limitada llenada"
     mode = "simulación" if settings.dry_run else f"MT5 {settings.mt5_server}"
     d = digits(pair)
     units = order.get("units") or 0
@@ -265,6 +272,30 @@ def why_lines(factores: Any) -> List[str]:
     return lines
 
 
+def ob_practice_lines(sig: Dict[str, Any]) -> List[str]:
+    """POR QUÉ de la práctica OB: qué OB es, dónde espera la orden y hasta cuándo."""
+    from charts import digits
+    from shared.timefmt import fmt_local
+
+    meta = sig.get("metadata") or {}
+    ob = meta.get("ob") or {}
+    d = digits(sig.get("pair", ""))
+    buy = str(sig.get("direction", "")).lower() == "buy"
+    lines = []
+    if ob:
+        lines.append(f"POR QUÉ: hay un order block {ob.get('dir', '')} SIN TOCAR de 1 hora en "
+                     f"{float(ob['bottom']):.{d}f}–{float(ob['top']):.{d}f} (vela del {fmt_local(ob['vela'])}), "
+                     f"a favor de la tendencia de 4 horas ({meta.get('tendencia_h4') or '-'}).")
+    lines.append(f"ORDEN LIMITADA: entra solo si el precio vuelve al borde del OB ({sig.get('entry_price')}). "
+                 f"Stop al otro lado del OB y objetivo a {meta.get('rr', 2)} veces el riesgo.")
+    if sig.get("expires_at"):
+        lines.append(f"Vence el {fmt_local(sig['expires_at'])}: si el precio no llega antes, se cancela sin "
+                     "pérdida y te llega un aviso.")
+    lines.append(f"Es práctica: mide si {'comprar' if buy else 'vender'} en un OB así funciona. No es una "
+                 "estrategia validada y se cuenta aparte.")
+    return lines
+
+
 def signal_message(sig: Dict[str, Any]):
     """(asunto, cuerpo) del aviso de señal: qué operar, niveles redondeados y por qué lo cree el modelo."""
     from charts import digits, move_text
@@ -272,8 +303,9 @@ def signal_message(sig: Dict[str, Any]):
     pair = sig.get("pair", "UNKNOWN")
     side = _SIDE_ES.get(str(sig.get("direction", "")).upper(), str(sig.get("direction", "")).upper())
     strategy = sig.get("strategy_name") or ""
-    kind = {"practica": " · práctica", "prueba": " · prueba"}.get(strategy, "")
+    kind = _KIND.get(strategy, "")
     conf = sig.get("confidence")
+    limit = str(sig.get("order_type") or "market").lower() == "limit"
     meta = sig.get("metadata") or {}
     umbral = meta.get("umbral")
     d = digits(pair)
@@ -288,9 +320,12 @@ def signal_message(sig: Dict[str, Any]):
 
     conf_txt = f"{float(conf) * 100:.0f} %" if isinstance(conf, (int, float)) else "-"
     subject = f"[Señal] {pair} {side}{kind} · {conf_txt}"
+    if limit:
+        subject = f"[Señal] {pair} {side} LIMITADA{kind}"
     lines = [
-        f"SEÑAL: {side} {pair}{kind}",
+        f"SEÑAL: {side} {'LIMITADA ' if limit else ''}{pair}{kind}",
         "----------------------------------------",
+        f"Entrada (orden limitada, espera el precio): {px('entry_price')}" if limit else
         f"Entrada aprox.: {px('entry_price')}",
         f"Stop Loss: {px('stop_loss')}{dist('stop_loss')}",
         f"Take Profit: {px('take_profit')}{dist('take_profit')}",
@@ -298,6 +333,8 @@ def signal_message(sig: Dict[str, Any]):
     ]
     if strategy == "prueba":
         lines.append("POR QUÉ: es una operación de prueba enviada a mano para revisar el circuito; no es un análisis.")
+    elif strategy == "practica_ob":
+        lines += ob_practice_lines(sig)
     else:
         lines.append(f"POR QUÉ: confianza {conf_txt}. En 15 años de historia, de las situaciones parecidas a esta, "
                      f"~{conf_txt} tocaron el objetivo antes que el stop.")
