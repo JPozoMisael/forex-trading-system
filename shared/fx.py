@@ -4,11 +4,13 @@ moneda de la cuenta (USD) y especificación de símbolos para simulación.
 
 Única fuente de esta lógica para risk-manager, execution-engine y backtesting.
 """
+import math
 from typing import Optional
 
 from shared.models import SymbolSpec
 
 STANDARD_LOT = 100_000
+MIN_LOT = 0.01
 GOLD_LOT = 100  # 1 lote de oro = 100 onzas
 # 1 lote de Bitcoin = 1 BTC. Las unidades del sistema son enteras (BD y modelos), así que una
 # unidad de BTC es 0.01 BTC: 0.20 lotes = 20 unidades. quote_to_usd_rate() ya lo descuenta.
@@ -116,6 +118,20 @@ def pnl_in_usd(pair: str, price_diff: float, units: float, exit_price: float) ->
     if rate is None:
         return None
     return price_diff * units * rate
+
+
+def lot_for_risk(pair: str, balance: float, risk_pct: float, entry: float, stop: float) -> Optional[dict]:
+    """
+    Lote para arriesgar `risk_pct` % de `balance` (USD) si toca el stop, hacia ABAJO al 0.01.
+    {"lots": 0.0 si ni el mínimo cabe, "loss_min": USD que pierde 0.01 lotes, "loss": USD con ese
+    lote} o None si faltan datos. Contratos habituales (contract_size): el bróker puede usar otros.
+    """
+    rate = quote_to_usd_rate(pair, entry) if entry and entry > 0 else None
+    if rate is None or balance <= 0 or risk_pct <= 0 or entry == stop:
+        return None
+    loss_min = abs(entry - stop) * contract_size(pair) * MIN_LOT * rate
+    steps = math.floor(balance * risk_pct / 100.0 / loss_min + 1e-9)
+    return {"lots": round(steps * MIN_LOT, 2), "loss_min": loss_min, "loss": steps * loss_min}
 
 
 def simulated_symbol_spec(pair: str, price: float, spread_pips: Optional[float] = None) -> Optional[SymbolSpec]:

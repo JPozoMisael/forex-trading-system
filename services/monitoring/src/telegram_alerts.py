@@ -129,6 +129,8 @@ class TelegramNotifier:
         conf = (sig.get("confidence") if sig.get("confidence") is not None else 1.0) * 100
 
         emoji_dir = "🟢 COMPRA (BUY)" if "BUY" in direction else "🔴 VENTA (SELL)"
+        from email_alerts import lot_lines
+
         levels = tp_levels(price, sl, tp)
         tps = "\n".join(f"🎯 *TP{i}:* `{p:.5f}` ({r:.1f}R){' · aquí cierra' if i == 2 else ''}"
                         for i, (p, r) in enumerate(levels, 1)) or f"🎯 *Take Profit:* `{tp}`"
@@ -142,6 +144,7 @@ class TelegramNotifier:
             f"💵 *Precio Estimado:* `{price}`\n"
             f"🛑 *Stop Loss:* `{sl}`\n"
             f"{tps}\n"
+            + "".join(f"📦 {line}\n" for line in lot_lines(sig)) +
             f"━━━━━━━━━━━━━━━━━━\n"
             f"⏳ _Enviado a Risk Manager para validación..._"
         )

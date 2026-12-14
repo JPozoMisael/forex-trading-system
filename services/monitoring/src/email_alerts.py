@@ -12,7 +12,7 @@ from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 
 from shared.config import settings
-from shared.fx import size_text
+from shared.fx import MIN_LOT, lot_for_risk, size_text
 from shared.logger import get_logger
 from shared.timefmt import fmt_local, zona
 
@@ -242,7 +242,7 @@ def order_executed_message(order: Dict[str, Any]):
         f"----------------------------------------\n"
         f"Ambiente: {mode}\n"
         f"Instrumento: {pair} | {side}{kind}\n"
-        f"Tamaño: {lots} lotes ({size})\n"
+        f"Tamaño{' en la cuenta simulada' if settings.dry_run else ''}: {lots} lotes ({size})\n"
         f"Entrada: {px('entry_price')}\n"
         f"Stop Loss: {px('stop_loss')}{dist('stop_loss')}\n"
         f"Take Profit: {px('take_profit')}{dist('take_profit')}\n"
@@ -317,6 +317,26 @@ def tp_lines(sig: Dict[str, Any]) -> List[str]:
         "TP1 y TP3 son referencias: se mide cuántas veces se tocan, pero el sistema no cierra por partes."]
 
 
+def lot_lines(sig: Dict[str, Any]) -> List[str]:
+    """Tu lote para esta señal según MY_BALANCE_USD y MY_RISK_PCT; vacío si no hay saldo configurado."""
+    from shared.targets import tp_levels
+
+    entry, sl, balance, pct = sig.get("entry_price"), sig.get("stop_loss"), settings.my_balance_usd, settings.my_risk_pct
+    if balance <= 0 or not all(isinstance(v, (int, float)) for v in (entry, sl)):
+        return []
+    res = lot_for_risk(sig.get("pair", ""), balance, pct, float(entry), float(sl))
+    if res is None:
+        return []
+    head = f"TU LOTE (saldo ${balance:,.2f}, riesgo {pct:g} % = ${balance * pct / 100:,.2f}): "
+    if res["lots"] <= 0:
+        return [head + f"no alcanza. El mínimo ({MIN_LOT}) perdería ${res['loss_min']:,.2f} en el stop "
+                f"({res['loss_min'] / balance * 100:.1f} % de tu saldo): mejor no tomarla en esa cuenta."]
+    levels = tp_levels(entry, sl, sig.get("take_profit"))
+    gain = f" · en TP2 ganas ~${res['loss'] * levels[1][1]:,.2f}" if levels else ""
+    return [head + f"{res['lots']:.2f} lotes", f"En el stop pierdes ~${res['loss']:,.2f}{gain} (sin contar spread ni "
+            "comisión). Confirma en tu bróker cuánto vale 1 lote."]
+
+
 def signal_message(sig: Dict[str, Any]):
     """(asunto, cuerpo) del aviso de señal: qué operar, niveles redondeados y por qué lo cree el modelo."""
     from charts import digits, move_text
@@ -350,6 +370,7 @@ def signal_message(sig: Dict[str, Any]):
         f"Entrada aprox.: {px('entry_price')}",
         f"Stop Loss: {px('stop_loss')}{dist('stop_loss')}",
         *tp_lines(sig),
+        *lot_lines(sig),
         "----------------------------------------",
     ]
     if strategy == "prueba":

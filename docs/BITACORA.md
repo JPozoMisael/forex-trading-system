@@ -5,6 +5,13 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-14 (tu lote en cada señal) · DESKTOP-RQRNV1C
+
+- Cada señal (correo y Telegram) trae el lote para el saldo del usuario: `MY_BALANCE_USD` (0 = no se muestra) y `MY_RISK_PCT` (1 por defecto), en Dokploy. `lot_for_risk` (`shared/fx.py`) redondea hacia abajo al 0.01; si ni el mínimo cabe en el riesgo, el mensaje recomienda no tomarla. Solo texto: no cambia el tamaño que opera el sistema.
+- El aviso de orden abierta aclara que su tamaño es el de la cuenta simulada.
+- Usa los contratos habituales (100.000 / 100 oz / 1 BTC): el usuario debe confirmarlos en XM (las cuentas Micro usan otros).
+- **Siguiente paso:** poner `MY_BALANCE_USD` en Dokploy; push y redeploy.
+
 ## 2026-12-14 (medición del hueco FVG en la práctica OB) · DESKTOP-RQRNV1C
 
 - Idea tomada de la descripción de un video de Justin Bennett (https://youtu.be/K-Vlf4ETBAE; no se pudieron leer los subtítulos). `impulse_gap` (`shared/smc_core.py`): ¿el impulso del OB dejó un hueco entre la vela OB y la siguiente al fin del impulso? Se guarda en la señal (`metadata.ob.fvg`, `impulso`), se dice en el mensaje y el balance semanal compara el R con y sin hueco. **Solo medición: no cambia las entradas.**

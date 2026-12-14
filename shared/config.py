@@ -143,6 +143,10 @@ class Settings:
     enable_practice_trades: bool = _get_bool("ENABLE_PRACTICE_TRADES", "true")
     # Práctica de order block con órdenes limitadas (config.yaml, practica_ob). Solo con DRY_RUN.
     enable_ob_practice: bool = _get_bool("ENABLE_OB_PRACTICE", "true")
+    # Tu lote en cada señal (solo texto, no cambia lo que opera el sistema): saldo de la cuenta donde
+    # copias las señales (0 = no mostrarlo) y % que arriesgas por operación.
+    my_balance_usd: float = float(os.getenv("MY_BALANCE_USD") or 0)
+    my_risk_pct: float = float(os.getenv("MY_RISK_PCT") or 1)
     # Balance semanal de señales (Telegram + correo): día (0=lunes … 6=domingo) y hora LOCAL
     enable_weekly_balance: bool = _get_bool("ENABLE_WEEKLY_BALANCE", "true")
     weekly_balance_day: int = int(os.getenv("WEEKLY_BALANCE_DAY", "6"))
