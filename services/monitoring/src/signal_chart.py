@@ -33,6 +33,7 @@ from charts import (DOWN, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY
                     new_figure, price_tag, style_axes, time_ticks, timeframe_summary, to_png)
 from shared.config import settings
 from shared.logger import get_logger
+from shared.targets import tp_levels
 from shared.timefmt import zona
 
 log = get_logger(__name__)
@@ -182,23 +183,27 @@ def candle_lines(pair: str, an: Dict[str, Any]) -> List[str]:
 LIQ_COLOR = "#8e44ad"
 
 
-def draw_smc(ax, an: Dict[str, Any], gran: str, entry: float, n: int, offset: int, dg: int) -> None:
-    """Order blocks de la temporalidad del gráfico (rectángulos) y la liquidez pendiente más cercana (líneas)."""
-    from smc import SHOW_ATR, ob_distance
+def draw_smc(ax, an: Dict[str, Any], index: pd.DatetimeIndex, entry: float, lo: float, hi: float, dg: int) -> int:
+    """
+    Marca los order blocks vigentes de todas las temporalidades (rectángulos desde la vela que los
+    formó) que caen entre los precios `lo` y `hi`, y la liquidez pendiente más cercana (líneas).
+    Devuelve cuántos order blocks dibujó.
+    """
+    from smc import TF_SHORT, nearby_obs
 
-    t = an["tfs"].get(gran.upper())
-    if t:
-        for ob in (t["ob_alcista"], t["ob_bajista"]):
-            if not ob or ob_distance(ob, entry) > SHOW_ATR * t["atr"]:
-                continue
-            color = UP if ob["dir"] == "alcista" else DOWN
-            x0 = max(ob["idx"] - offset, 0) - 0.5
-            ax.add_patch(plt.Rectangle((x0, ob["bottom"]), n - 0.5 - x0, ob["top"] - ob["bottom"], facecolor=color,
-                                       alpha=0.16, edgecolor=color, linewidth=0.9, zorder=1))
-            ax.annotate(f"OB {ob['dir']}{'' if ob['tocado'] else ' sin tocar'}", xy=(x0, ob["top"]),
-                        xytext=(2, 2), textcoords="offset points", fontsize=7.2, color=color, fontweight="bold",
-                        zorder=9, annotation_clip=True,
-                        bbox=dict(boxstyle="round,pad=0.15", facecolor=SURFACE, edgecolor="none", alpha=0.85))
+    n = len(index)
+    obs = [ob for ob in nearby_obs(an, entry) if ob["top"] >= lo and ob["bottom"] <= hi]
+    gap, last_y = (hi - lo) * 0.036, float("inf")
+    for ob in obs:  # de arriba a abajo: las etiquetas se separan para que no se tapen
+        color = UP if ob["dir"] == "alcista" else DOWN
+        x0 = max(int(index.searchsorted(ob["time"], side="right")) - 1, 0) - 0.5
+        bottom, top = max(ob["bottom"], lo), min(ob["top"], hi)
+        ax.add_patch(plt.Rectangle((x0, bottom), n - 0.5 - x0, top - bottom, facecolor=color, alpha=0.16,
+                                   edgecolor=color, linewidth=0.9, zorder=1))
+        y = last_y = min((top + bottom) / 2, last_y - gap)
+        ax.annotate(f"OB {TF_SHORT[ob['tf']]} {ob['dir']}{'' if ob['tocado'] else ' · sin tocar'}",
+                    xy=(n * 0.42, y) if x0 < n * 0.33 else (min(x0 - 0.6, n - 12.5), y), ha="center" if x0 < n * 0.33 else "right", va="center", fontsize=7.2, color=color, fontweight="bold", zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=color, linewidth=0.6, alpha=0.92))
     pending = [x for x in an["liquidez"] if x["estado"] == "pendiente"]
     up = min((x for x in pending if x["precio"] > entry), key=lambda x: x["precio"], default=None)
     down = max((x for x in pending if x["precio"] < entry), key=lambda x: x["precio"], default=None)
@@ -209,6 +214,7 @@ def draw_smc(ax, an: Dict[str, Any], gran: str, entry: float, n: int, offset: in
         ax.annotate(f"Liquidez: {x['nombre']} {x['precio']:.{dg}f}", xy=(n - 0.5, x["precio"]), xytext=(-2, 3),
                     textcoords="offset points", ha="right", va="bottom", fontsize=7, color=LIQ_COLOR, zorder=9,
                     annotation_clip=True)
+    return len(obs)
 
 
 def signal_analysis(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: str,
@@ -257,24 +263,34 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
                         bbox=dict(boxstyle="round,pad=0.15", facecolor=SURFACE, edgecolor="none", alpha=0.8))
     draw_candles(ax, df)
     draw_emas(ax, full, n)
-    if smc_an:
-        draw_smc(ax, smc_an, gran, entry, n, len(full) - n, dg)
+    targets = tp_levels(entry, sl, tp)
     draw_position(ax, n - 0.5, n - 0.5 + future, pair, buy, entry,
                   float(sl) if isinstance(sl, (int, float)) else None,
-                  float(tp) if isinstance(tp, (int, float)) else None)
+                  float(tp) if isinstance(tp, (int, float)) else None,
+                  tp_name=f"TP2 ({targets[1][1]:.1f}R, cierra)" if targets else "Objetivo (TP)", show_rr=not targets)
+    for k in (0, 2) if targets else ():  # TP2 lo dibuja draw_position
+        p, r = targets[k]
+        ax.hlines(p, n - 0.5, n - 0.5 + future, color=UP, linewidth=1.3, linestyles=(0, (4, 2)), zorder=5)
+        ax.annotate(f"TP{k + 1} {p:.{dg}f} · {r:.1f}R", xy=(n - 0.5 + future, p), xytext=(0, 3 if buy else -3),
+                    textcoords="offset points", ha="right", va="bottom" if buy else "top", fontsize=7.5, color=UP,
+                    fontweight="bold", zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=UP, linewidth=0.6))
 
+    extra = [entry, lv["techo_24h"], lv["piso_24h"]] + [z["precio"] for z in lv["resistencias"] + lv["soportes"]]
+    extra += [float(v) for v in (sl, tp) if isinstance(v, (int, float))] + [p for p, _ in targets]
+    fit_ylim(ax, df, extra)
+    n_obs = draw_smc(ax, smc_an, df.index, entry, *ax.get_ylim(), dg) if smc_an else 0
     # Anatomía de la última vela: cuerpo y mechas señalados
     last = df.iloc[-1]
     o, h, l, c = (float(last[k]) for k in ("open", "high", "low", "close"))
     i = n - 1
-    for y, text in ((h, "mecha superior"), ((o + c) / 2, "cuerpo"), (l, "mecha inferior")):
-        ax.annotate(text, xy=(i, y), xytext=(i - 4, y), textcoords="data", ha="right", va="center", fontsize=7.5,
+    lo, hi = ax.get_ylim()
+    gap = (hi - lo) * 0.032  # separación mínima entre etiquetas
+    mid = (o + c) / 2
+    for y, ty, text in ((h, max(h, mid + gap), "mecha superior"), (mid, mid, "cuerpo"), (l, min(l, mid - gap), "mecha inferior")):
+        ax.annotate(text, xy=(i, y), xytext=(i - 4, ty), textcoords="data", ha="right", va="center", fontsize=7.5,
                     color=TEXT_PRIMARY, zorder=9, arrowprops=dict(arrowstyle="-|>", color=TEXT_SECONDARY, lw=0.8),
                     bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=GRID))
-
-    extra = [entry, lv["techo_24h"], lv["piso_24h"]] + [z["precio"] for z in lv["resistencias"] + lv["soportes"]]
-    extra += [float(v) for v in (sl, tp) if isinstance(v, (int, float))]
-    fit_ylim(ax, df, extra)
     ax.set_xlim(-1, n + future + 1)
     time_ticks(ax, df.index, gran)
     style_axes(ax)
@@ -285,8 +301,10 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     ax.set_title(f"{display_name(pair)} · velas de {tf} · señal de {'COMPRA' if buy else 'VENTA'}{kind}", loc="left",
                  fontsize=11.5, color=TEXT_PRIMARY, pad=10)
     fig.text(0.01, 0.01, f"Horas: {zona()}. Rojo: resistencias (techos donde el precio giró a la baja). Azul: "
-             "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/naranja: hasta el objetivo "
-             "y hasta el stop." + (" Rectángulos: order blocks. Morado punteado: liquidez." if smc_an else ""), fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
+             "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/naranja: hasta el TP2 "
+             "(donde cierra el sistema) y hasta el stop." + ((" Rectángulos: order blocks vigentes (verde: compra; naranja: venta)." if n_obs else
+                                " Sin order blocks vigentes en este rango de precios.")
+                               + " Morado punteado: liquidez." if smc_an else ""), fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
     fig.subplots_adjust(left=0.08, right=0.89, top=0.92, bottom=0.1)
     return to_png(fig)
 

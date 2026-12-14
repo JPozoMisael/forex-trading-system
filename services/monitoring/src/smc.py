@@ -33,6 +33,8 @@ from shared.smc_core import (  # noqa: F401  (se re-exportan: los usan signal_ch
 
 TF_ORDER = ("D", "H4", "H1", "M15")
 TF_NAMES = {"D": "Diario", "H4": "4 horas", "H1": "1 hora", "M15": "15 min"}
+TF_SHORT = {"D": "diario", "H4": "4 h", "H1": "1 h", "M15": "15 min"}
+OB_PER_SIDE = 3     # order blocks que se listan y dibujan a cada lado del precio
 TF_DE = {"D": "del diario", "H4": "de 4 horas", "H1": "de 1 hora", "M15": "de 15 min"}
 
 
@@ -113,6 +115,18 @@ def analyze(frames: Dict[str, pd.DataFrame], price: float, buy: bool) -> Dict[st
             "ob_favor": ob_favor, "flags": flags, "buy": buy, "precio": price}
 
 
+def nearby_obs(an: Dict[str, Any], price: float) -> List[Dict[str, Any]]:
+    """
+    Los OB vigentes de todas las temporalidades más cercanos al precio: los que lo contienen
+    y hasta OB_PER_SIDE por encima y por debajo, de mayor a menor precio. Cada uno con su "tf".
+    """
+    obs = [{**ob, "tf": g} for g, t in an["tfs"].items() for ob in t["obs"]]
+    inside = [ob for ob in obs if ob_distance(ob, price) == 0]
+    above = sorted((ob for ob in obs if ob["bottom"] > price), key=lambda ob: ob["bottom"])[:OB_PER_SIDE]
+    below = sorted((ob for ob in obs if ob["top"] < price), key=lambda ob: -ob["top"])[:OB_PER_SIDE]
+    return sorted(inside + above + below, key=lambda ob: -(ob["top"] + ob["bottom"]))
+
+
 # ------------------------------------------------------------------ texto
 
 def _the(nombre: str) -> str:
@@ -151,6 +165,23 @@ def tf_line(g: str, t: Dict[str, Any], price: float, pair: str, buy: bool) -> st
     return f"{TF_NAMES[g]}: " + " · ".join(parts)
 
 
+def ob_lines(pair: str, an: Dict[str, Any], price: float) -> List[str]:
+    """Lista de los order blocks vigentes más cercanos (los mismos que se marcan en el gráfico)."""
+    from charts import digits, move_text
+
+    dg = digits(pair)
+    obs = nearby_obs(an, price)
+    if not obs:
+        return ["🧱 ORDER BLOCKS: ninguno vigente ahora en diario, 4 horas, 1 hora ni 15 min."]
+    out = ["🧱 ORDER BLOCKS VIGENTES (los más cercanos, de arriba a abajo):"]
+    for ob in obs:
+        d = ob_distance(ob, price)
+        where = "el precio está dentro" if d == 0 else f"{move_text(pair, d)} {'arriba' if ob['bottom'] > price else 'abajo'}"
+        out.append(f"• {TF_NAMES[ob['tf']]} {ob['dir']} (zona de {'compra' if ob['dir'] == 'alcista' else 'venta'}): "
+                   f"{_px(ob['bottom'], dg)}–{_px(ob['top'], dg)} · {'ya tocado' if ob['tocado'] else 'sin tocar'} · {where}")
+    return out
+
+
 def analysis_lines(pair: str, an: Dict[str, Any], entry: float, model_tf: str = "1 hora") -> List[str]:
     from charts import digits, move_text
 
@@ -159,6 +190,7 @@ def analysis_lines(pair: str, an: Dict[str, Any], entry: float, model_tf: str = 
     lines = ["", "📐 ANÁLISIS POR TEMPORALIDAD (contexto y medición; el modelo no lo usa para decidir):"]
     for g, t in an["tfs"].items():
         lines.append(tf_line(g, t, entry, pair, buy))
+    lines += ob_lines(pair, an, entry)
     liq = [x for x in an["liquidez"] if x["estado"] == "pendiente"]
     up = sorted([x for x in liq if x["precio"] > entry], key=lambda x: x["precio"])[:2]
     down = sorted([x for x in liq if x["precio"] < entry], key=lambda x: -x["precio"])[:2]

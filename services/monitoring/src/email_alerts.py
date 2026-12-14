@@ -296,6 +296,22 @@ def ob_practice_lines(sig: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def tp_lines(sig: Dict[str, Any]) -> List[str]:
+    """Los 3 objetivos de la señal (shared/targets.py) y en cuál cierra el sistema."""
+    from charts import digits, move_text
+    from shared.targets import tp_levels
+
+    pair, entry, tp = sig.get("pair", "UNKNOWN"), sig.get("entry_price"), sig.get("take_profit")
+    d = digits(pair)
+    levels = tp_levels(entry, sig.get("stop_loss"), tp)
+    if not levels:
+        return [f"Take Profit: {float(tp):.{d}f}" if isinstance(tp, (int, float)) else "Take Profit: -"]
+    notes = ("", " ← aquí cierra el sistema", "")
+    return [f"TP{i}: {p:.{d}f} ({move_text(pair, p - float(entry))} · {r:.1f}R){note}"
+            for i, ((p, r), note) in enumerate(zip(levels, notes), 1)] + [
+        "TP1 y TP3 son referencias: se mide cuántas veces se tocan, pero el sistema no cierra por partes."]
+
+
 def signal_message(sig: Dict[str, Any]):
     """(asunto, cuerpo) del aviso de señal: qué operar, niveles redondeados y por qué lo cree el modelo."""
     from charts import digits, move_text
@@ -328,7 +344,7 @@ def signal_message(sig: Dict[str, Any]):
         f"Entrada (orden limitada, espera el precio): {px('entry_price')}" if limit else
         f"Entrada aprox.: {px('entry_price')}",
         f"Stop Loss: {px('stop_loss')}{dist('stop_loss')}",
-        f"Take Profit: {px('take_profit')}{dist('take_profit')}",
+        *tp_lines(sig),
         "----------------------------------------",
     ]
     if strategy == "prueba":

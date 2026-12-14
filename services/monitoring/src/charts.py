@@ -246,12 +246,13 @@ def bar_index(index: pd.DatetimeIndex, ts) -> Optional[int]:
 
 def draw_position(ax, x0: float, x1: float, pair: str, buy: bool, entry: float, sl: Optional[float],
                   tp: Optional[float], money_per_unit: Optional[float] = None, label: Optional[str] = None,
-                  alpha: float = 0.16):
+                  alpha: float = 0.16, tp_name: str = "Objetivo (TP)", show_rr: bool = True):
     """
     Herramienta "Posición larga/corta" de TradingView: zona de ganancia (hasta
     el TP) y de pérdida (hasta el SL) entre las velas x0 y x1, con pips y dinero.
     `money_per_unit` = USD que se ganan o pierden por cada unidad de precio movida.
     `label` reemplaza "COMPRA"/"VENTA" (p. ej. para la operación que haría el modelo).
+    `show_rr=False` quita el riesgo/beneficio de la etiqueta de entrada (gráficos con poco espacio).
     """
     dg = digits(pair)
     side = label or ("COMPRA" if buy else "VENTA")
@@ -260,7 +261,7 @@ def draw_position(ax, x0: float, x1: float, pair: str, buy: bool, entry: float, 
     # final, hacia la izquierda, para que no se salgan del gráfico
     narrow = width < 30
     lx, ha = (x0 + width, "right") if narrow else (x0 + width / 2, "center")
-    for level, color, name in ((tp, UP, "Objetivo (TP)"), (sl, DOWN, "Stop (SL)")):
+    for level, color, name in ((tp, UP, tp_name), (sl, DOWN, "Stop (SL)")):
         if level is None:
             continue
         lo, hi = sorted((entry, level))
@@ -273,7 +274,7 @@ def draw_position(ax, x0: float, x1: float, pair: str, buy: bool, entry: float, 
                     fontweight="bold", zorder=9, bbox=dict(boxstyle="round,pad=0.3", facecolor=color, edgecolor="none"))
     ax.hlines(entry, x0, x0 + width, color=TEXT_PRIMARY, linewidth=1.2, linestyles=(0, (5, 3)), zorder=5)
     rr = (f" · Riesgo/Beneficio 1 : {abs(tp - entry) / abs(entry - sl):.2f}"
-          if sl is not None and tp is not None and sl != entry else "")
+          if show_rr and sl is not None and tp is not None and sl != entry else "")
     text = f"{label}\n{entry:.{dg}f}{rr}" if label else f"{side} {entry:.{dg}f}{rr}"
     ax.annotate(text, xy=(x0 + width, entry) if narrow else (x0, entry),
                 xytext=(-3 if narrow else 3, 3 if buy else -3), textcoords="offset points", ha="right" if narrow else "left",

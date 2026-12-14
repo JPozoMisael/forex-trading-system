@@ -5,6 +5,16 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-14 (3 TP en cada señal) · DESKTOP-RQRNV1C
+
+- Pedido del usuario: 3 TP por señal (una operación casi tocó el TP y se devolvió). `shared/targets.py`: TP1 = 1R, TP2 = objetivo de la estrategia (1.5R modelo y práctica, 2R práctica OB), TP3 = 3R. Salen en el mensaje (correo y Telegram) y en el gráfico.
+- **La ejecución no cambia:** todo se cierra en TP2. No hay cierres parciales; serían otra regla de salida y habría que validarla antes.
+- Se mide: el aviso de cierre en stop dice cuánto avanzó antes de devolverse, y el balance semanal muestra por tipo cuántas tocan cada TP, los R por operación si se cerrara todo ahí, y cuántas perdedoras habían tocado TP1. Se calcula de las velas en BD, así que incluye las operaciones ya cerradas.
+- **Order blocks marcados en cada señal** (pedido del usuario): antes solo se dibujaba el de 1 hora si estaba a < 3 ATR. Ahora se listan y se dibujan los vigentes de D, H4, H1 y M15 más cercanos (hasta 3 por encima, 3 por debajo y los que contienen el precio), con temporalidad, zona y si ya fueron tocados. Los que quedan fuera del rango del gráfico salen solo en el texto. No cambian ni la definición del OB ni lo que se guarda para medir.
+- Candidato a probar (espera respuesta del usuario): breaker block en backtest, comparado con el OB normal.
+- 285 tests pasan. La consulta nueva del balance no se probó contra un Postgres real.
+- **Siguiente paso:** commit + push y redeploy; con ≥ 30 operaciones por tipo, decidir si se prueba en backtest el cierre por partes.
+
 ## 2026-12-11 (órdenes limitadas y práctica OB) · DESKTOP-RQRNV1C
 
 - El usuario pidió entrar en el order block con órdenes limitadas. Hecho **solo en simulación** (DRY_RUN): MT5 las rechaza hasta implementarlas y probarlas con órdenes pendientes reales.

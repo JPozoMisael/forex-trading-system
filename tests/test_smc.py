@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from smc import (analysis_lines, analyze, fvg, liquidity, nearest_ob, order_blocks, storable, structure)
 
@@ -139,3 +140,36 @@ def test_balance_compara_con_y_sin_order_block():
     assert "• Order block a favor: con +1.50 R (12) · sin -1.00 R (12)" in text
     few = build_balance(rows.head(5), now, {}, ["EUR_USD"])
     assert "Aún pocas: hay 5 operaciones cerradas con análisis" in few
+
+
+def _ob(bottom, top, d="alcista", tocado=False):
+    return {"dir": d, "bottom": bottom, "top": top, "tocado": tocado, "idx": 0, "fin": 1,
+            "time": pd.Timestamp("2026-12-10 10:00", tz="UTC")}
+
+
+def test_order_blocks_cercanos_de_todas_las_temporalidades():
+    from smc import nearby_obs, ob_lines
+
+    an = {"tfs": {"D": {"obs": [_ob(1.20, 1.21, "bajista")]},
+                  "H4": {"obs": [_ob(1.099, 1.101, tocado=True)]},
+                  "H1": {"obs": [_ob(1.01 + i / 100, 1.015 + i / 100) for i in range(5)]}}}
+    obs = nearby_obs(an, 1.10)
+    assert [ob["tf"] for ob in obs] == ["D", "H4", "H1", "H1", "H1"]  # de arriba a abajo, 3 por lado
+    assert min(ob["bottom"] for ob in obs) == pytest.approx(1.03)     # se quedan los más cercanos
+    text = "\n".join(ob_lines("EUR_USD", an, 1.10))
+    assert "Diario bajista (zona de venta): 1.20000–1.21000 · sin tocar" in text
+    assert "4 horas alcista (zona de compra): 1.09900–1.10100 · ya tocado · el precio está dentro" in text
+    assert "ninguno vigente" in ob_lines("EUR_USD", {"tfs": {"H1": {"obs": []}}}, 1.10)[0]
+
+
+def test_el_grafico_marca_solo_los_order_blocks_visibles():
+    import matplotlib.pyplot as plt
+    from signal_chart import draw_smc
+
+    index = pd.date_range("2026-12-10", periods=60, freq="h", tz="UTC")
+    an = {"tfs": {"H4": {"obs": [_ob(1.09, 1.095)]}, "D": {"obs": [_ob(1.20, 1.21, "bajista")]}}, "liquidez": []}
+    fig, ax = plt.subplots()
+    assert draw_smc(ax, an, index, 1.10, 1.08, 1.12, 5) == 1
+    assert ax.patches[0].get_x() == 9.5  # empieza en la vela que lo formó (10:00)
+    assert [t.get_text() for t in ax.texts] == ["OB 4 h alcista · sin tocar"]
+    plt.close(fig)

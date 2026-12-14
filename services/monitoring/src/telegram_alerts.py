@@ -9,6 +9,7 @@ import requests
 
 from shared.config import settings
 from shared.logger import get_logger
+from shared.targets import tp_levels
 
 log = get_logger(__name__)
 
@@ -127,6 +128,9 @@ class TelegramNotifier:
         conf = (sig.get("confidence") if sig.get("confidence") is not None else 1.0) * 100
 
         emoji_dir = "🟢 COMPRA (BUY)" if "BUY" in direction else "🔴 VENTA (SELL)"
+        levels = tp_levels(price, sl, tp)
+        tps = "\n".join(f"🎯 *TP{i}:* `{p:.5f}` ({r:.1f}R){' · aquí cierra' if i == 2 else ''}"
+                        for i, (p, r) in enumerate(levels, 1)) or f"🎯 *Take Profit:* `{tp}`"
 
         text = (
             f"🎯 *NUEVA SEÑAL DETECTADA*\n"
@@ -136,7 +140,7 @@ class TelegramNotifier:
             f"🧠 *Estrategia:* `{strategy}` (Confianza: {conf:.0f}%)\n"
             f"💵 *Precio Estimado:* `{price}`\n"
             f"🛑 *Stop Loss:* `{sl}`\n"
-            f"🎯 *Take Profit:* `{tp}`\n"
+            f"{tps}\n"
             f"━━━━━━━━━━━━━━━━━━\n"
             f"⏳ _Enviado a Risk Manager para validación..._"
         )

@@ -8,6 +8,7 @@ no cuentan):
     y lo de los últimos 7 días;
   - si las de mayor probabilidad rinden más que las de menor (¿el modelo distingue?);
   - R promedio por instrumento frente al de la prueba final del backtest;
+  - hasta qué TP llegan las operaciones y cuánto rendiría cerrar en cada uno (shared/targets.py);
   - el atraso de los datos de la semana (shared/data_lag.py).
 
 Todo en R (resultado / riesgo): +1.5 = llegó al objetivo, -1 = tocó el stop. Con
@@ -45,6 +46,10 @@ QUERY_FLAGS = ("SELECT o.pair, o.strategy_name, o.direction, o.r_multiple, o.met
                "AND sc.strategy_name = COALESCE(o.strategy_name, '') "
                "AND sc.signal_ts = (o.metadata->'signal'->>'timestamp')::timestamptz "
                "WHERE o.status = 'closed' AND o.strategy_name IS DISTINCT FROM %s ORDER BY o.closed_at")
+QUERY_TP = ("SELECT pair, strategy_name, entry_price, stop_loss, take_profit, opened_at, r_multiple, "
+            "metadata->'signal'->>'order_type' AS order_type FROM orders WHERE status = 'closed' "
+            "AND strategy_name IS DISTINCT FROM %s AND opened_at IS NOT NULL ORDER BY closed_at")
+TP_MAX_BARS = 240  # velas que se sigue cada operación después de abrir (10 días de mercado en H1)
 MIN_FLAGS = 20  # operaciones con análisis guardado para empezar a comparar
 
 
@@ -165,8 +170,71 @@ def pattern_lines(df: pd.DataFrame) -> List[str]:
     return out
 
 
+def tp_outcomes(orders: List[Dict[str, Any]], candles_after) -> List[Dict[str, Any]]:
+    """Por operación: tipo, los R de sus 3 TP, cuántos tocó antes del stop y si tocó el stop."""
+    from shared.targets import tp_levels, tp_reached
+
+    out = []
+    for o in orders:
+        levels = tp_levels(o["entry_price"], o["stop_loss"], o["take_profit"])
+        if not levels:
+            continue
+        fill = o["opened_at"] if o.get("order_type") == "limit" else None
+        hit, stopped = tp_reached(candles_after(o), o["entry_price"], o["stop_loss"], o["take_profit"], fill)
+        out.append({"tipo": TIPOS.get(o["strategy_name"], "modelo"), "rs": [r for _, r in levels], "tocados": hit,
+                    "stop": stopped, "r": o.get("r_multiple")})
+    return out
+
+
+def tp_balance_lines(outcomes: List[Dict[str, Any]]) -> List[str]:
+    """¿Cuántas tocan cada TP y cuánto rendiría cerrar TODO ahí? Lo que no tocó ni TP ni stop no cuenta."""
+    out = ["¿Hasta qué TP llegan? (entre paréntesis, R por operación si se cerrara todo ahí)"]
+    for tipo, nombre in (("modelo", "Modelo"), ("práctica", "Práctica"), ("práctica OB", "Práctica OB")):
+        group = [x for x in outcomes if x["tipo"] == tipo]
+        parts = []
+        for k in range(3):
+            rs = [x["rs"][k] if x["tocados"] > k else -1.0 for x in group if x["tocados"] > k or x["stop"]]
+            if rs:
+                parts.append(f"TP{k + 1} {sum(r > 0 for r in rs) / len(rs) * 100:.0f} % ({sum(rs) / len(rs):+.2f} R)")
+        if parts:
+            out.append(f"• {nombre} ({len(group)}): " + " · ".join(parts))
+    if len(out) == 1:
+        return out + ["Aún no hay operaciones cerradas para medirlo."]
+    lost = [x for x in outcomes if x["r"] is not None and float(x["r"]) < 0]
+    if lost:
+        out.append(f"De {len(lost)} perdedoras, {sum(x['tocados'] >= 1 for x in lost)} habían tocado TP1 antes de devolverse.")
+    out.append("TP2 es donde cierra el sistema. Con pocas operaciones, la diferencia entre TP puede ser suerte.")
+    return out
+
+
+def load_tp_outcomes() -> List[Dict[str, Any]]:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+
+    try:
+        conn = psycopg2.connect(settings.postgres_dsn, connect_timeout=5)
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(QUERY_TP, (TEST_STRATEGY,))
+                orders = cur.fetchall()
+
+                def candles_after(o):
+                    cur.execute("SELECT timestamp, high, low FROM candles WHERE pair = %s AND granularity = %s "
+                                "AND timestamp >= %s ORDER BY timestamp LIMIT %s",
+                                (o["pair"], settings.candle_granularity, o["opened_at"], TP_MAX_BARS))
+                    return cur.fetchall()
+
+                return tp_outcomes(orders, candles_after)
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("No se pudo medir hasta qué TP llegan las operaciones")
+        return []
+
+
 def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Dict[str, float]]] = None,
-                  pairs: Optional[List[str]] = None, lags: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> str:
+                  pairs: Optional[List[str]] = None, lags: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+                  tps: Optional[List[Dict[str, Any]]] = None) -> str:
     from charts import display_name
 
     df = prepare(rows)
@@ -191,6 +259,8 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
         if ref is not None:
             parts.append(f"backtest {ref:+.2f} R")
         out.append(f"• {display_name(pair)}: " + " · ".join(parts))
+    if tps is not None:
+        out += [""] + tp_balance_lines(tps)
     if lags:
         out += [""] + lag_lines(lags, now)
     out += ["", "Cómo leerlo: si el R por operación se mantiene positivo mientras crecen las operaciones, el sistema "
@@ -242,13 +312,14 @@ def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: O
     from daily_report import backtest_refs
 
     now = now or datetime.now(timezone.utc)
+    tps = load_tp_outcomes() if rows is None else None
     rows = load_closed() if rows is None else rows
     refs = backtest_refs()
     from shared.config import load_trading_config
 
     pairs = (load_trading_config().get("produccion") or {}).get("activos") or None
     lags = load_lags(bus, pairs or settings.forex_pairs) if bus is not None else None
-    text = build_balance(rows, now, refs, pairs, lags)
+    text = build_balance(rows, now, refs, pairs, lags, tps)
     for label, send in (("Telegram", lambda: telegram.send_message(text, markdown=False)),
                         ("correo", lambda: email.send_message("📊 Balance semanal de señales", text))):
         try:
@@ -293,7 +364,7 @@ def main():
 
         pairs = (load_trading_config().get("produccion") or {}).get("activos") or settings.forex_pairs
         print(build_balance(load_closed(), datetime.now(timezone.utc), backtest_refs(), pairs,
-                            load_lags(EventBus(), pairs)))
+                            load_lags(EventBus(), pairs), load_tp_outcomes()))
 
 
 if __name__ == "__main__":

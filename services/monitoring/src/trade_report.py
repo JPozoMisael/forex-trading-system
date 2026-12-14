@@ -18,6 +18,7 @@ from shared.config import GRANULARITY_MINUTES, settings
 from shared.fx import quote_to_usd_rate
 from shared.logger import get_logger
 from shared.models import OB_PRACTICE_STRATEGY, PRACTICE_STRATEGY
+from shared.targets import tp_levels
 from shared.timefmt import fmt_local, zona
 
 log = get_logger(__name__)
@@ -116,6 +117,27 @@ def entry_context_lines(ctx: Optional[Dict[str, Any]], chart_gran: Optional[str]
     return lines
 
 
+def best_r(t: Dict[str, Any], candles: pd.DataFrame) -> Optional[float]:
+    """Lo más lejos que llegó a favor, en R, entre la apertura y el cierre (sin la vela del cierre: es un mínimo)."""
+    entry, sl = t["entry_price"], t["stop_loss"]
+    if sl is None or sl == entry or candles.empty:
+        return None
+    win = candles[(candles.index >= t["opened_at"]) & (candles.index < t["closed_at"])]
+    if win.empty:
+        return None
+    move = float(win["high"].max()) - entry if t["direction"] == "buy" else entry - float(win["low"].min())
+    return max(0.0, move / abs(entry - sl))
+
+
+def best_r_text(t: Dict[str, Any]) -> Optional[str]:
+    """Para las cerradas en el stop: cuánto avanzó hacia los TP antes de devolverse."""
+    best, levels = t.get("mejor_r"), tp_levels(t["entry_price"], t["stop_loss"], t["take_profit"])
+    if t["exit_reason"] != "sl" or best is None or not levels:
+        return None
+    tocado = "tocó TP1" if best >= levels[0][1] else "no llegó a TP1"
+    return f"al menos {best:.1f}R a favor ({best / levels[1][1] * 100:.0f} % del camino a TP2; {tocado})"
+
+
 def build_trade_email(t: Dict[str, Any], has_chart: bool,
                       ctx: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str]:
     """(asunto, html, texto) de una operación cerrada, explicada en palabras. `ctx`: análisis de entrada guardado."""
@@ -162,6 +184,10 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
     if sl is not None and tp is not None and sl != entry:
         rows.insert(5, ("Riesgo / Beneficio", f"1 : {abs(tp - entry) / abs(entry - sl):.2f}"))
 
+    best = best_r_text(t)
+    if best:
+        rows.append(("Antes del stop llegó a", best))
+
     footer = f"Horas: {zona()}. Modo simulación (DRY_RUN): no se arriesga dinero real."
     context = entry_context_lines(ctx, t.get("chart_gran"))
     text = "\n".join([subject, "", story, ""] + [f"{k}: {v}" for k, v in rows] + context + ["", footer])
@@ -186,6 +212,7 @@ def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) ->
         gran = trade_granularity(minutes)
         t["chart_gran"] = gran
         candles = trade_candles(t["pair"], t["opened_at"], t["closed_at"], gran, now, fetch=fetch)
+        t["mejor_r"] = best_r(t, candles)
         if len(candles) >= 5:
             return {"operacion": plot_trade(t["pair"], candles, gran, t)}
         log.warning(f"Sin velas para dibujar la operación de {t['pair']}; se envía sin gráfico.")
