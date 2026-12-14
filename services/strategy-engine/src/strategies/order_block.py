@@ -56,7 +56,9 @@ class OrderBlockPracticeStrategy(BaseStrategy):
         p = self.params
         n = len(df)
         max_age = int(p["edad_max_velas"])
-        bars = pd.Timedelta(df.index[-1] - df.index[-2]) if n > 1 else pd.Timedelta(hours=1)
+        # Duración de una vela: la menor distancia reciente. La de las dos últimas no sirve: en la
+        # primera vela tras el fin de semana son ~49 h y la orden vencería meses después.
+        bars = pd.Timedelta(min(df.index[-10:].diff().dropna())) if n > 1 else pd.Timedelta(hours=1)
         tf4 = h4_trend(df) if p["exigir_tendencia_h4"] else None
         atr = float(atr_series(df)[-1])
         price = float(df["close"].iloc[-1])
@@ -65,6 +67,8 @@ class OrderBlockPracticeStrategy(BaseStrategy):
         if tf4 is not None:
             cands = [ob for ob in cands if ob["dir"] == tf4]
         cands = [ob for ob in cands if (pair, ob["time"]) not in self.sent]
+        # Con el fin de semana en medio, un OB de menos de 48 velas puede tener ya más de 48 horas
+        cands = [ob for ob in cands if ob["time"] + bars * max_age > df.index[-1] + bars]
         self.last_state = {"tendencia_h4": tf4, "ob_candidatos": len(cands)}
         if not cands or not atr > 0:
             return None

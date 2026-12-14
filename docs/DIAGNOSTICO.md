@@ -4,7 +4,7 @@
 > `python scripts/diagnostico.py --guardar` y queda en [diagnosticos/](diagnosticos/).
 > Actualizar este archivo cada vez que se cierre o aparezca un pendiente.
 
-**Última revisión:** 2026-12-11 · 273 tests pasan.
+**Última revisión:** 2026-12-14 · 317 tests pasan.
 
 ## 1. Qué funciona hoy
 
@@ -62,7 +62,7 @@
 
 ## 3. Riesgos a vigilar
 
-- **Plan decidido el 2026-11-09 (revisión el 2027-02-09)**: el sistema sigue en simulación sin cambios; **no se prueban estrategias nuevas** hasta la revisión (cada prueba sube la exigencia); el usuario opera a mano en su demo de XM (1 % de riesgo, stop siempre, anotar el motivo) y exporta cada mes el informe de historial de MT5 para analizarlo con el mismo rigor. En la revisión se decide con la tabla de calibración en vivo y esas estadísticas. Dinero real solo con evidencia. Queda **pre-registrada** (2026-11-25) para decidir en la revisión una prueba de filtro de temporalidades: el modelo solo opera a favor de la tendencia de 4 horas y diaria (`config.yaml`, sección `filtro_temporalidades`; serían 42 combinaciones, p < 0.00119). No se corre antes.
+- **Plan decidido el 2026-11-09 (revisión el 2027-02-09)**: el sistema sigue en simulación sin cambios; **no se prueban estrategias nuevas** hasta la revisión (cada prueba sube la exigencia); el usuario opera a mano en su demo de XM (1 % de riesgo, stop siempre, anotar el motivo) y exporta cada mes el informe de historial de MT5 para analizarlo con el mismo rigor. En la revisión se decide con la tabla de calibración en vivo y esas estadísticas. Dinero real solo con evidencia. Queda **pre-registrada** (2026-11-25) para decidir en la revisión una prueba de filtro de temporalidades: el modelo solo opera a favor de la tendencia de 4 horas y diaria (`config.yaml`, sección `filtro_temporalidades`; serían 42 combinaciones, p < 0.00119). No se corre antes. También pre-registrada y programada (2026-12-14), sin correr: la práctica OB con y sin el filtro de 4 horas (`ob_filtro_h4`, `run_ob_filtro_h4.py`; combinaciones 43 y 44, p < 0.00114).
 - **Calibración en vivo (primeras ~2 semanas, reporte del 2026-11-09)**: va al revés. EUR_USD compra: el tramo 40–50 % tocó el objetivo el 21 % frente al 40 % del tramo < 40 %; venta 40–50 %: 8 %. Oro compra < 40 %: 69 %. Pocas horas y correlacionadas, pero coincide con P16.
 - **Sin evidencia suficiente para dinero real**: EUR_USD, USD_JPY y XAU_USD salieron positivos pero no concluyentes en la prueba final. Con 39 combinaciones probadas, el umbral para dinero real es p < 0.00128 (Bonferroni), y la calibración (P16) indica que el modelo casi no separa horas buenas de malas. Mantener `DRY_RUN=true` y comparar el paper trading con `produccion.referencia_backtest` y con el acumulado en vivo del reporte.
 - **Cada prueba nueva sube la exigencia**: van 39 combinaciones probadas (4 setups de trader, retroceso al 50 % en oro M5 y seguimiento de tendencia Donchian 55/20 en 8 instrumentos, ninguno aprobado); el umbral para dinero real es p < 0.00128. Pre-registrar en `config.yaml` antes de correr.

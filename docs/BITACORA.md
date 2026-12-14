@@ -5,6 +5,15 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-14 (prueba del filtro de 4 horas, preparada sin correr) · DESKTOP-RQRNV1C
+
+- El usuario vio subidas del oro que el sistema no tomó. Entre el 24/11 y el 14/12 la tendencia de 4 h nunca fue alcista, así que la práctica OB solo dio ventas (5); sin el filtro habría dado también 4 compras. No se calculó si ganaban.
+- **Pre-registrado** en `config.yaml` (`ob_filtro_h4`): práctica OB con y sin filtro de 4 h, cartera de EUR_USD, USD_JPY y XAU_USD, 15 años de H1, con la decisión fijada de antemano (quitar / mantener / sin conclusión). Son las combinaciones 43 y 44 (p < 0.00114).
+- Código: `backtesting/src/ob_filtro.py` y `run_ob_filtro_h4.py`. Un test comprueba que sus señales son idénticas a las de la estrategia en vivo. **No se ha corrido con datos reales**: el script se niega antes del 2027-02-09 (plan del 2026-11-09) salvo `--adelantar`.
+- **Error corregido en la práctica OB en vivo**: si la señal salía en la primera vela tras el fin de semana, la orden vencía ~3 meses después (tomaba 49 h como duración de una vela). Ahora vence a las 48 horas, y no se avisa un OB que ya las cumplió. El 13/12 ningún OB de EUR_USD, USD_JPY ni XAU_USD terminó en esa vela.
+- 317 tests pasan.
+- **Siguiente paso:** commit del pre-registro antes de correr; el usuario decide si se adelanta o se espera a febrero.
+
 ## 2026-12-14 (tu lote en cada señal) · DESKTOP-RQRNV1C
 
 - Cada señal (correo y Telegram) trae el lote para el saldo del usuario: `MY_BALANCE_USD` (0 = no se muestra) y `MY_RISK_PCT` (1 por defecto), en Dokploy. `lot_for_risk` (`shared/fx.py`) redondea hacia abajo al 0.01; si ni el mínimo cabe en el riesgo, el mensaje recomienda no tomarla. Solo texto: no cambia el tamaño que opera el sistema.

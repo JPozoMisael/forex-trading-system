@@ -278,6 +278,48 @@ filtro_temporalidades:
   exigir: [tend_h4, tend_d]
   pruebas_previas: 39
 
+# --------------------------------------------------------------------------
+# Práctica de order block CON y SIN el filtro de tendencia de 4 horas. PRE-REGISTRADO el
+# 2026-12-14, antes de programarlo y de ver resultados. El plan del 2026-11-09 es no probar
+# estrategias nuevas hasta la revisión del 2027-02-09: el script no corre antes salvo que el
+# usuario decida adelantarlo (--adelantar).
+# Visto antes de registrar: cuántas órdenes salen en el último año (solo conteo) y las señales
+# del oro desde el 2026-11-24 con y sin filtro (sin calcular si ganaron). Nada más.
+# Pregunta: ¿sirve exigir que el OB vaya a favor de la tendencia de 4 horas?
+#   - Reglas: las de `practica_ob` sin cambiar nada (OB sin tocar, <= 48 velas, orden limitada
+#     en el borde, stop al otro borde + 0.1 ATR, objetivo 2R). Dos variantes:
+#       con_filtro = como opera hoy;  sin_filtro = exigir_tendencia_h4: false.
+#   - UNA cartera con los tres instrumentos. El desglose por instrumento, por lado y por
+#     tendencia es solo información: no se elige nada de ahí. Sin Bitcoin: su precio cambió
+#     tanto en estos años que el coste fijo de shared/fx.py no sirve para la historia.
+#   - Como en vivo: cada vela H1 cerrada mira las últimas 900; un aviso por OB; una orden u
+#     operación a la vez por instrumento (lo que llega mientras tanto se pierde); la orden
+#     vence a las 48 horas de la vela del OB. Sin cierre por tiempo.
+#   - Más estricto que el simulador en vivo: spread y slippage del instrumento, comisión de
+#     `costes` y swap 3 % anual. Si una vela toca stop y objetivo cuenta el stop; en la vela
+#     del llenado solo cuenta el stop.
+#   - Dukascopy H1, 15 años, hasta la fecha `hasta`. DESARROLLO = antes de
+#     validacion.inicio_prueba_final; PRUEBA FINAL = después. Una sola pasada:
+#     python backtesting/src/run_ob_filtro_h4.py
+#   - Decisión (R medio por operación, después de costes):
+#       QUITAR el filtro: sin_filtro tiene veredicto positivo y retorno > 0 en LOS DOS periodos
+#         Y su R medio supera al de con_filtro en LOS DOS.
+#       MANTENER: con_filtro tiene R medio igual o mayor en LOS DOS.
+#       SIN CONCLUSIÓN: cualquier otro caso; se deja como está.
+#     Aparte, una variante "cumple" solo con veredicto positivo y retorno > 0 en los dos
+#     periodos: si ninguna cumple, MANTENER solo dice cuál es menos mala.
+#   - Dinero real: VENTAJA CON EVIDENCIA en la final con p < 0.05 / 44 (39 probadas + 3
+#     reservadas en filtro_temporalidades + estas 2).
+#   - Cambiar la práctica en vivo es una decisión aparte, después de ver el resultado.
+ob_filtro_h4:
+  estado: pendiente
+  no_correr_antes: "2027-02-09"
+  instrumentos: [EUR_USD, USD_JPY, XAU_USD]
+  anios: 15
+  hasta: "2026-12-14"
+  financiamiento_anual_pct: 3.0
+  pruebas_previas: 42
+
 # Instrumentos que opera el strategy-engine (cada uno con su modelo). Solo se
 # añaden los que cumplan la regla de arriba.
 # Resultado del 2026-10-28 (reports/20261028_1541_instrumentos.md): en H1 cumplen
