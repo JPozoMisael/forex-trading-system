@@ -10,6 +10,10 @@ from shared.models import SymbolSpec
 
 STANDARD_LOT = 100_000
 GOLD_LOT = 100  # 1 lote de oro = 100 onzas
+# 1 lote de Bitcoin = 1 BTC. Las unidades del sistema son enteras (BD y modelos), así que una
+# unidad de BTC es 0.01 BTC: 0.20 lotes = 20 unidades. quote_to_usd_rate() ya lo descuenta.
+BTC_LOT = 100
+BTC_PER_UNIT = 1.0 / BTC_LOT
 
 # Costes de un broker minorista por instrumento (pips de get_pip_size): los usa la
 # investigación (config.yaml -> instrument_config) y el broker simulado en vivo.
@@ -22,6 +26,9 @@ INSTRUMENT_COSTS = {
     "USD_JPY": {"spread_pips": 1.2, "slippage_pips": 0.3},
     "AUD_USD": {"spread_pips": 1.3, "slippage_pips": 0.3},
     "XAU_USD": {"spread_pips": 50.0, "slippage_pips": 10.0},
+    # Bitcoin: pip 1 USD. Fijado el 2026-12-14 antes de ver resultados: spread mediano de Dukascopy
+    # de los últimos 60 días (50 USD) + recargo de un broker minorista.
+    "BTC_USD": {"spread_pips": 60.0, "slippage_pips": 10.0},
 }
 DEFAULT_COSTS = {"spread_pips": 1.5, "slippage_pips": 0.3}
 
@@ -30,8 +37,22 @@ def normalize_pair(pair: str) -> str:
     return pair.upper().replace("/", "_").replace("-", "_")
 
 
+def is_crypto(pair: str) -> bool:
+    """Criptomonedas: cotizan las 24 horas, también el fin de semana."""
+    return normalize_pair(pair).startswith("BTC")
+
+
+def size_text(pair: str, units: float) -> str:
+    """Tamaño de una operación en palabras: '10,000 unidades', '12 onzas', '0.20 BTC'."""
+    if is_crypto(pair):
+        return f"{units * BTC_PER_UNIT:.2f} BTC"
+    return f"{units:,} {'onzas' if normalize_pair(pair).startswith('XAU') else 'unidades'}"
+
+
 def contract_size(pair: str) -> int:
-    """Unidades por lote estándar: 100.000 en divisas, 100 onzas en oro."""
+    """Unidades por lote estándar: 100.000 en divisas, 100 onzas en oro, 100 centésimas de BTC."""
+    if is_crypto(pair):
+        return BTC_LOT
     return GOLD_LOT if normalize_pair(pair).startswith("XAU") else STANDARD_LOT
 
 
@@ -48,8 +69,10 @@ def max_spread_pips(pair: str, configured: float) -> float:
 
 
 def get_pip_size(pair: str) -> float:
-    """Tamaño de 1 pip para el par (0.01 en pares JPY y oro, 0.0001 en el resto)."""
+    """Tamaño de 1 pip para el par (0.01 en pares JPY y oro, 0.0001 en el resto; 1 USD en Bitcoin)."""
     p = normalize_pair(pair)
+    if is_crypto(p):
+        return 1.0
     if "JPY" in p or "XAU" in p:
         return 0.01
     return 0.0001
@@ -57,13 +80,16 @@ def get_pip_size(pair: str) -> float:
 
 def quote_to_usd_rate(pair: str, price: float) -> Optional[float]:
     """
-    Factor para convertir montos en la divisa cotizada a USD.
+    USD que vale cada unidad del sistema por cada 1.0 de precio.
+      BTC_USD -> 0.01 (una unidad es 0.01 BTC)
       XXX_USD -> 1 (ya está en USD)
       USD_XXX -> 1 / precio
       Cruces (EUR_GBP, ...) -> None: hace falta otro tipo de cambio; en vivo
       lo resuelve MT5 con tick_value, en simulación se rechaza el par.
     """
     p = normalize_pair(pair)
+    if is_crypto(p):
+        return BTC_PER_UNIT if p.endswith("_USD") else None
     if p.endswith("_USD"):
         return 1.0
     if p.startswith("USD_") and price > 0:
@@ -108,7 +134,7 @@ def simulated_symbol_spec(pair: str, price: float, spread_pips: Optional[float] 
     return SymbolSpec(
         pair=normalize_pair(pair),
         symbol=normalize_pair(pair).replace("_", ""),
-        digits=3 if pip == 0.01 else 5,
+        digits=1 if pip == 1.0 else 3 if pip == 0.01 else 5,
         point=point,
         tick_size=point,
         tick_value=point * lot * rate,

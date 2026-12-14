@@ -5,6 +5,16 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-14 (Bitcoin en la práctica OB) · DESKTOP-RQRNV1C
+
+- El usuario no quiso esperar a la revisión de febrero para Bitcoin. **BTC_USD entra solo en la práctica OB** (simulación), con las mismas reglas y sin haber visto resultados: `practica_ob.instrumentos` en `config.yaml`. No hay modelo de Bitcoin, así que no sale en la práctica de las horas de `REPORT_TIMES`.
+- Datos: Dukascopy da BTC/USD H1 las 24 horas, también el fin de semana (spread mediano de 60 días: 50 USD). Costes fijados: spread 60 USD, slippage 10. Las reglas dan ~10 órdenes al mes (382 días, solo conteo), con stop mediano de ~440 USD.
+- Las unidades son enteras en la BD y 0.20 BTC quedaba en 0: una unidad de BTC es 0.01 BTC (`shared/fx.py`, `quote_to_usd_rate` lo descuenta). Sin cambio de esquema. MT5 no está soportado para BTC (allí el contrato es 1).
+- Salud del sistema: a Bitcoin se le exigen velas también el fin de semana.
+- Ojo: el máximo de posiciones (`MAX_OPEN_POSITIONS=3`) cuenta para el grupo OB; con 4 instrumentos, la cuarta orden simultánea se rechaza con aviso. No se cambió.
+- 290 tests pasan.
+- **Siguiente paso:** push, añadir `BTC_USD` a `FOREX_PAIRS` en Dokploy y redesplegar; comparar el spread con el de XM. Propuesto: pre-registrar el modelo de Bitcoin (sería la prueba 43).
+
 ## 2026-12-14 (3 TP en cada señal) · DESKTOP-RQRNV1C
 
 - Pedido del usuario: 3 TP por señal (una operación casi tocó el TP y se devolvió). `shared/targets.py`: TP1 = 1R, TP2 = objetivo de la estrategia (1.5R modelo y práctica, 2R práctica OB), TP3 = 3R. Salen en el mensaje (correo y Telegram) y en el gráfico.

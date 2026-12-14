@@ -182,7 +182,9 @@ def ob_lines(pair: str, an: Dict[str, Any], price: float) -> List[str]:
     return out
 
 
-def analysis_lines(pair: str, an: Dict[str, Any], entry: float, model_tf: str = "1 hora") -> List[str]:
+def analysis_lines(pair: str, an: Dict[str, Any], entry: float, model_tf: str = "1 hora",
+                   by_rules: bool = False) -> List[str]:
+    """`by_rules`: la señal sale de las reglas del order block (práctica OB), no del modelo."""
     from charts import digits, move_text
 
     dg = digits(pair)
@@ -213,7 +215,8 @@ def analysis_lines(pair: str, an: Dict[str, Any], entry: float, model_tf: str = 
     lines.append(f"🎯 ENTRADA: {_px(entry, dg)}{where}.")
     lines.append("✅ A favor: " + (", ".join(an["favor"]) if an["favor"] else "nada claro"))
     lines.append("⚠️ En contra: " + (", ".join(an["contra"]) if an["contra"] else "nada claro"))
-    lines.append(f"🤖 Decide el modelo con velas de {model_tf} (ver POR QUÉ). Lo de arriba se guarda para medir "
+    who = "Deciden las reglas del order block" if by_rules else "Decide el modelo"
+    lines.append(f"🤖 {who} con velas de {model_tf} (ver POR QUÉ). Lo de arriba se guarda para medir "
                  "si las operaciones con OB y liquidez a favor rinden más.")
     return lines
 

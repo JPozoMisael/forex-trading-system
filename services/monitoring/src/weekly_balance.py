@@ -315,9 +315,9 @@ def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: O
     tps = load_tp_outcomes() if rows is None else None
     rows = load_closed() if rows is None else rows
     refs = backtest_refs()
-    from shared.config import load_trading_config
+    from shared.config import followed_pairs, load_trading_config
 
-    pairs = (load_trading_config().get("produccion") or {}).get("activos") or None
+    pairs = followed_pairs(load_trading_config()) or None
     lags = load_lags(bus, pairs or settings.forex_pairs) if bus is not None else None
     text = build_balance(rows, now, refs, pairs, lags, tps)
     for label, send in (("Telegram", lambda: telegram.send_message(text, markdown=False)),
@@ -360,9 +360,9 @@ def main():
     else:
         from daily_report import backtest_refs
 
-        from shared.config import load_trading_config
+        from shared.config import followed_pairs, load_trading_config
 
-        pairs = (load_trading_config().get("produccion") or {}).get("activos") or settings.forex_pairs
+        pairs = followed_pairs(load_trading_config()) or settings.forex_pairs
         print(build_balance(load_closed(), datetime.now(timezone.utc), backtest_refs(), pairs,
                             load_lags(EventBus(), pairs), load_tp_outcomes()))
 

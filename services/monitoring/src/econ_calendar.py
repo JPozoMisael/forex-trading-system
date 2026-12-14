@@ -61,9 +61,9 @@ IMPACT_ES = {"High": "alto", "Medium": "medio", "Low": "bajo"}
 
 
 def currencies(pair: str) -> List[str]:
-    """Monedas que mueven un instrumento: EUR_USD -> EUR y USD; el oro se mueve con el dólar."""
+    """Monedas que mueven un instrumento: EUR_USD -> EUR y USD; el oro y el Bitcoin, con el dólar."""
     base, quote = pair.upper().split("_")
-    return ["USD"] if base == "XAU" else [base, quote]
+    return ["USD"] if base in ("XAU", "BTC") else [base, quote]
 
 
 def fetch_events(url: Optional[str] = None, get: Optional[Callable] = None) -> List[Dict[str, Any]]:

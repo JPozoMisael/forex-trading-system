@@ -19,7 +19,7 @@ sys.path.insert(0, ROOT)
 import pandas as pd
 import psycopg2
 
-from shared.config import instrument_config, load_trading_config, settings
+from shared.config import instrument_config, load_trading_config, ob_practice_pairs, settings
 from shared.logger import get_logger
 from shared.bus import EventBus
 from shared.models import Candle
@@ -96,7 +96,7 @@ def build_ml_strategies(cfg: dict, models_dir: Path) -> List[BaseStrategy]:
         log.error(f"Instrumentos activos sin datos (faltan en FOREX_PAIRS): {missing}. Añádelos para que operen.")
     ignored = [p for p in settings.forex_pairs if p not in activos]
     if ignored:
-        log.warning(f"Pares en FOREX_PAIRS sin modelo validado (solo se recogen velas, no operan): {ignored}")
+        log.warning(f"Pares en FOREX_PAIRS sin modelo validado (el modelo no los opera): {ignored}")
     return [load_or_train(instrument_config(cfg, pair), models_dir, log=log.info)
             for pair in activos if pair in settings.forex_pairs]
 
@@ -129,7 +129,11 @@ def build_ob_practice(cfg: dict) -> Optional[BaseStrategy]:
     if not settings.dry_run:
         log.warning("Práctica OB desactivada: las órdenes limitadas solo existen en simulación (DRY_RUN=true).")
         return None
-    activos = [p for p in (cfg.get("produccion") or {}).get("activos") or [] if p in settings.forex_pairs]
+    wanted = ob_practice_pairs(cfg)
+    activos = [p for p in wanted if p in settings.forex_pairs]
+    missing = [p for p in wanted if p not in settings.forex_pairs]
+    if missing:
+        log.warning(f"Práctica OB sin datos de {missing}: añádelos a FOREX_PAIRS para que operen.")
     log.info(f"Práctica OB (órdenes limitadas) activa en {activos}")
     return OrderBlockPracticeStrategy(activos, cfg.get("practica_ob") or {})
 

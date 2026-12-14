@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import psycopg2
 
 from shared.config import settings
+from shared.fx import is_crypto
 from shared.logger import get_logger
 from shared.bus import EventBus
 from shared.timefmt import fmt_local
@@ -73,14 +74,15 @@ def week_open(pair: str, now: datetime) -> datetime:
 def candle_status(last_candle: Optional[datetime], now: datetime, gran_minutes: int, pair: str = "") -> Dict[str, Any]:
     """¿Llegan velas nuevas? Tolerancia: una vela y media de retraso (más la pausa diaria del oro)."""
     # Recién abierto el mercado aún no hay vela nueva: no se exige nada
-    if not (market_open(now) and market_open(now - timedelta(hours=2))):
+    crypto = is_crypto(pair)  # cotiza siempre: ni fines de semana ni pausas
+    if not crypto and not (market_open(now) and market_open(now - timedelta(hours=2))):
         return {"status": "n/a", "detail": "mercado cerrado"}
     if last_candle is None:
         return {"status": "unhealthy", "detail": "no hay velas en la BD"}
     bar = timedelta(minutes=gran_minutes)
     # Desde que cerró la última vela guardada, o desde la apertura de la semana si la última
     # es del viernes (el oro abre el domingo una hora después que las divisas)
-    since = max(last_candle + bar, week_open(pair, now))
+    since = last_candle + bar if crypto else max(last_candle + bar, week_open(pair, now))
     lag = now - since
     if lag > bar * 1.5 + daily_break(pair, since, now):  # las pausas del fin de semana no cuentan
         return {"status": "unhealthy",

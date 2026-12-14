@@ -12,6 +12,7 @@ from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 
 from shared.config import settings
+from shared.fx import size_text
 from shared.logger import get_logger
 from shared.timefmt import fmt_local, zona
 
@@ -222,7 +223,7 @@ def order_executed_message(order: Dict[str, Any]):
     d = digits(pair)
     units = order.get("units") or 0
     lots = order.get("volume_lots")
-    size = f"{units:,} onzas" if pair.upper().startswith("XAU") else f"{units:,} unidades"
+    size = size_text(pair, units)
 
     def px(key):
         v = order.get(key)

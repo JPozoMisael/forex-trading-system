@@ -308,7 +308,11 @@ produccion:
 #   - Stop: el otro borde del OB más buffer_stop_atr ATR. Objetivo: rr veces el riesgo.
 #   - La orden vence cuando el OB cumple edad_max_velas sin que el precio llegue.
 #   - Una por OB y una activa por par (grupo propio: no la bloquean modelo ni práctica).
+#   - BTC_USD añadido el 2026-12-14 a pedido del usuario (adelanta lo previsto para la revisión
+#     de febrero), con las MISMAS reglas y sin ver resultados. Solo esta práctica: no hay modelo de
+#     Bitcoin. Necesita BTC_USD en FOREX_PAIRS. Cotiza también el fin de semana.
 practica_ob:
+  instrumentos: [EUR_USD, USD_JPY, XAU_USD, BTC_USD]
   temporalidad: H1
   edad_max_velas: 48
   buffer_stop_atr: 0.1

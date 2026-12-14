@@ -33,6 +33,7 @@ from charts import (DOWN, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY
                     new_figure, price_tag, style_axes, time_ticks, timeframe_summary, to_png)
 from shared.config import settings
 from shared.logger import get_logger
+from shared.models import OB_PRACTICE_STRATEGY
 from shared.targets import tp_levels
 from shared.timefmt import zona
 
@@ -498,7 +499,8 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
             from smc import analysis_lines, save_context
 
             entry = smc_an["precio"]
-            smc_lines = analysis_lines(sig["pair"], smc_an, entry, TF_NAMES.get(gran.upper(), gran))
+            smc_lines = analysis_lines(sig["pair"], smc_an, entry, TF_NAMES.get(gran.upper(), gran),
+                                       by_rules=sig.get("strategy_name") == OB_PRACTICE_STRATEGY)
             save_context(sig, smc_an, smc_lines)
         subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines)
     except Exception:

@@ -51,13 +51,13 @@ _DIAS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 def display_name(pair: str) -> str:
     """'EUR/USD', 'Oro (XAU/USD)'."""
     p = pair.upper().replace("_", "/")
-    return f"Oro ({p})" if p.startswith("XAU") else p
+    return f"Oro ({p})" if p.startswith("XAU") else f"Bitcoin ({p})" if p.startswith("BTC") else p
 
 
 def digits(pair: str) -> int:
-    """Decimales con que se cotiza: oro 2, yen 3, resto 5."""
+    """Decimales con que se cotiza: Bitcoin 1, oro 2, yen 3, resto 5."""
     p = pair.upper()
-    return 2 if p.startswith("XAU") else 3 if "JPY" in p else 5
+    return 1 if p.startswith("BTC") else 2 if p.startswith("XAU") else 3 if "JPY" in p else 5
 
 
 def move_text(pair: str, diff: float, signed: bool = False) -> str:
@@ -65,6 +65,8 @@ def move_text(pair: str, diff: float, signed: bool = False) -> str:
     sign = ("+" if diff >= 0 else "−") if signed else ""
     if pair.upper().startswith("XAU"):
         return f"{sign}{abs(diff):,.2f} USD/oz"
+    if pair.upper().startswith("BTC"):
+        return f"{sign}{abs(diff):,.0f} USD"
     return f"{sign}{abs(diff) / get_pip_size(pair):,.1f} pips"
 
 

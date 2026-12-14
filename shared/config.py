@@ -221,6 +221,16 @@ def load_trading_config(path: Optional[Path] = None) -> Dict[str, Any]:
         return yaml.safe_load(f)
 
 
+def ob_practice_pairs(cfg: dict) -> List[str]:
+    """Instrumentos de la práctica OB (config.yaml, practica_ob.instrumentos); por defecto los de producción."""
+    return list((cfg.get("practica_ob") or {}).get("instrumentos") or (cfg.get("produccion") or {}).get("activos") or [])
+
+
+def followed_pairs(cfg: dict) -> List[str]:
+    """Todos los que operan de alguna forma: los del modelo y los de la práctica OB, sin repetir."""
+    return list(dict.fromkeys(((cfg.get("produccion") or {}).get("activos") or []) + ob_practice_pairs(cfg)))
+
+
 def instrument_config(cfg: Dict[str, Any], pair: str, granularity: Optional[str] = None) -> Dict[str, Any]:
     """
     config.yaml para un instrumento: `mercado.par` (y la temporalidad si se da) y

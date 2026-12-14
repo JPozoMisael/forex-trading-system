@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from shared.config import settings
+from shared.fx import size_text
 from shared.logger import get_logger
 from shared.targets import tp_levels
 
@@ -168,7 +169,7 @@ class TelegramNotifier:
             f"━━━━━━━━━━━━━━━━━━\n"
             f"🌐 *Ambiente:* `{mode}`\n"
             f"📊 *Par:* `{pair}` | *{direction}*\n"
-            f"📦 *Volumen:* `{lots} lotes ({units:,} unidades)`\n"
+            f"📦 *Volumen:* `{lots} lotes ({size_text(pair, units)})`\n"
             f"💰 *Precio Entrada:* `{entry}`\n"
             f"🛑 *Stop Loss:* `{sl}`\n"
             f"🎯 *Take Profit:* `{tp}`\n"

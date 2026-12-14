@@ -44,7 +44,7 @@
 | P2 | ✅ | El backtester no tenía validación estadística | Resuelto: `validation.py` (walk-forward + permutación + bootstrap) |
 | P3 | Media | `shared/config.py` usa `mt5` como proveedor por defecto, pero `.env.example` y el despliegue usan `oanda` | Alinear el default |
 | P4 | Media | Dockerfiles heterogéneos: el raíz (el que usa Dokploy) y `data-collector` usan Python 3.13, el resto 3.12 | Unificar versión o borrar los Dockerfiles por servicio si ya no se usan |
-| P5 | Baja | Oro resuelto (lote de 100 oz, costes por instrumento en `shared/fx.py`); siguen sin soporte los cruces sin USD y BTC | Generalizar la conversión a USD si se necesitan |
+| P5 | Baja | Oro resuelto (lote de 100 oz, costes por instrumento en `shared/fx.py`); Bitcoin solo en simulación (práctica OB); siguen sin soporte los cruces sin USD | Generalizar la conversión a USD si se necesitan |
 | P6 | ✅ | `.coverage` estaba versionado | Resuelto 2026-10-26: está en `.gitignore` y se sacó del índice |
 | P7 | Baja | `requirements-local.txt` incluye `MetaTrader5`, que no se instala fuera de Windows | Separar en `requirements-mt5.txt` |
 | P8 | Baja | No hay CI | Workflow de GitHub Actions con `pytest` |
