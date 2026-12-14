@@ -287,6 +287,10 @@ def ob_practice_lines(sig: Dict[str, Any]) -> List[str]:
         lines.append(f"POR QUÉ: hay un order block {ob.get('dir', '')} SIN TOCAR de 1 hora en "
                      f"{float(ob['bottom']):.{d}f}–{float(ob['top']):.{d}f} (vela del {fmt_local(ob['vela'])}), "
                      f"a favor de la tendencia de 4 horas ({meta.get('tendencia_h4') or '-'}).")
+    if "fvg" in ob:
+        lines.append("HUECO (FVG) en el impulso: " + {
+            True: "sí, el precio salió con fuerza.", False: "no.",
+        }.get(ob["fvg"], "aún no se sabe, falta que cierre la próxima vela.") + " Solo se mide; no decide la entrada.")
     lines.append(f"ORDEN LIMITADA: entra solo si el precio vuelve al borde del OB ({sig.get('entry_price')}). "
                  f"Stop al otro lado del OB y objetivo a {meta.get('rr', 2)} veces el riesgo.")
     if sig.get("expires_at"):

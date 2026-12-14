@@ -5,6 +5,14 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-14 (medición del hueco FVG en la práctica OB) · DESKTOP-RQRNV1C
+
+- Idea tomada de la descripción de un video de Justin Bennett (https://youtu.be/K-Vlf4ETBAE; no se pudieron leer los subtítulos). `impulse_gap` (`shared/smc_core.py`): ¿el impulso del OB dejó un hueco entre la vela OB y la siguiente al fin del impulso? Se guarda en la señal (`metadata.ob.fvg`, `impulso`), se dice en el mensaje y el balance semanal compara el R con y sin hueco. **Solo medición: no cambia las entradas.**
+- Cuando la señal sale justo al terminar el impulso falta una vela para saberlo (~47 % de los casos): el balance lo completa con las velas de la BD.
+- Conteo del último año (sin mirar resultados): **317 de 354 OB (90 %) tienen hueco**, porque ya se exige un impulso ≥ 2 ATR. El grupo "sin hueco" crece ~3 al mes entre los 4 instrumentos: llegar a 30 tardará alrededor de un año o más. Como filtro cambiaría poco.
+- 293 tests pasan. La consulta nueva no se probó contra un Postgres real.
+- **Siguiente paso:** push y redeploy con `BTC_USD` en `FOREX_PAIRS`.
+
 ## 2026-12-14 (Bitcoin en la práctica OB) · DESKTOP-RQRNV1C
 
 - El usuario no quiso esperar a la revisión de febrero para Bitcoin. **BTC_USD entra solo en la práctica OB** (simulación), con las mismas reglas y sin haber visto resultados: `practica_ob.instrumentos` en `config.yaml`. No hay modelo de Bitcoin, así que no sale en la práctica de las horas de `REPORT_TIMES`.

@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional, Set, Tuple
 import pandas as pd
 
 from shared.models import OB_PRACTICE_STRATEGY, OrderType, Signal, SignalDirection
-from shared.smc_core import atr_series, order_blocks, trend
+from shared.smc_core import atr_series, impulse_gap, order_blocks, trend
 
 from strategies.base_strategy import BaseStrategy
 
@@ -82,6 +82,8 @@ class OrderBlockPracticeStrategy(BaseStrategy):
         expires = (ob["time"] + bars * max_age).to_pydatetime() if hasattr(ob["time"], "to_pydatetime") \
             else ts + timedelta(hours=max_age)
         self.sent.add((pair, ob["time"]))
+        impulse = int(ob["fin"] - ob["idx"])
+        gap = impulse_gap(df["high"].iloc[ob["idx"]:], df["low"].iloc[ob["idx"]:], bull, impulse)
         return Signal(
             pair=pair,
             strategy_name=self.name,
@@ -94,6 +96,7 @@ class OrderBlockPracticeStrategy(BaseStrategy):
             order_type=OrderType.LIMIT,
             expires_at=expires,
             metadata={"practica_ob": True, "ob": {"dir": ob["dir"], "top": ob["top"], "bottom": ob["bottom"],
-                                                  "vela": ob["time"].isoformat()},
+                                                  "vela": ob["time"].isoformat(), "impulso": impulse,
+                                                  "fvg": None if gap is None else bool(gap)},
                       "tendencia_h4": tf4, "atr": atr, "rr": float(p["rr"])},
         )

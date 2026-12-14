@@ -9,6 +9,7 @@ no cuentan):
   - si las de mayor probabilidad rinden más que las de menor (¿el modelo distingue?);
   - R promedio por instrumento frente al de la prueba final del backtest;
   - hasta qué TP llegan las operaciones y cuánto rendiría cerrar en cada uno (shared/targets.py);
+  - si la práctica OB rinde más cuando el impulso dejó un hueco (FVG);
   - el atraso de los datos de la semana (shared/data_lag.py).
 
 Todo en R (resultado / riesgo): +1.5 = llegó al objetivo, -1 = tocó el stop. Con
@@ -49,7 +50,10 @@ QUERY_FLAGS = ("SELECT o.pair, o.strategy_name, o.direction, o.r_multiple, o.met
 QUERY_TP = ("SELECT pair, strategy_name, entry_price, stop_loss, take_profit, opened_at, r_multiple, "
             "metadata->'signal'->>'order_type' AS order_type FROM orders WHERE status = 'closed' "
             "AND strategy_name IS DISTINCT FROM %s AND opened_at IS NOT NULL ORDER BY closed_at")
+QUERY_OB = ("SELECT pair, direction, r_multiple, metadata->'signal'->'metadata'->'ob' AS ob FROM orders "
+            "WHERE status = 'closed' AND strategy_name = %s AND r_multiple IS NOT NULL ORDER BY closed_at")
 TP_MAX_BARS = 240  # velas que se sigue cada operación después de abrir (10 días de mercado en H1)
+MIN_GAP = 30    # operaciones de la práctica OB con y sin hueco para comparar
 MIN_FLAGS = 20  # operaciones con análisis guardado para empezar a comparar
 
 
@@ -232,9 +236,67 @@ def load_tp_outcomes() -> List[Dict[str, Any]]:
         return []
 
 
+def gap_outcomes(orders: List[Dict[str, Any]], candles_from) -> List[Dict[str, Any]]:
+    """Por operación de la práctica OB: si el impulso dejó hueco y su R. Sin el dato no se incluye."""
+    from shared.smc_core import impulse_gap
+
+    out = []
+    for o in orders:
+        ob = o.get("ob") or {}
+        if "impulso" not in ob:
+            continue  # orden anterior a la medición
+        gap = ob.get("fvg")
+        if gap is None:  # al enviar la señal faltaba una vela: se completa con las velas guardadas
+            bars = candles_from(o["pair"], ob["vela"], int(ob["impulso"]) + 2)
+            gap = impulse_gap([c["high"] for c in bars], [c["low"] for c in bars],
+                              str(o["direction"]).lower() == "buy", int(ob["impulso"]))
+        if gap is not None:
+            out.append({"fvg": bool(gap), "r": float(o["r_multiple"])})
+    return out
+
+
+def gap_lines(outcomes: List[Dict[str, Any]]) -> List[str]:
+    """¿Rinden más los order blocks cuyo impulso dejó un hueco?"""
+    out = ["¿Ayuda el hueco (FVG) en la práctica OB?"]
+    if not outcomes:
+        return out + ["Aún no hay operaciones cerradas con este dato."]
+    groups = [(name, stats(pd.DataFrame([x for x in outcomes if x["fvg"] is flag])))
+              for name, flag in (("Con hueco", True), ("Sin hueco", False))]
+    out += ["• " + _line(name, s) for name, s in groups]
+    if min(s["n"] for _, s in groups) < MIN_GAP:
+        out.append(f"Aún pocas para comparar: hacen falta {MIN_GAP} en cada grupo.")
+    return out
+
+
+def load_gap_outcomes() -> List[Dict[str, Any]]:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+
+    try:
+        conn = psycopg2.connect(settings.postgres_dsn, connect_timeout=5)
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(QUERY_OB, (OB_PRACTICE_STRATEGY,))
+                orders = cur.fetchall()
+
+                def candles_from(pair, start, n):
+                    cur.execute("SELECT high, low FROM candles WHERE pair = %s AND granularity = %s "
+                                "AND timestamp >= %s ORDER BY timestamp LIMIT %s",
+                                (pair, settings.candle_granularity, start, n))
+                    return cur.fetchall()
+
+                return gap_outcomes(orders, candles_from)
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("No se pudo medir el hueco (FVG) de la práctica OB")
+        return []
+
+
 def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Dict[str, float]]] = None,
                   pairs: Optional[List[str]] = None, lags: Optional[Dict[str, List[Dict[str, Any]]]] = None,
-                  tps: Optional[List[Dict[str, Any]]] = None) -> str:
+                  tps: Optional[List[Dict[str, Any]]] = None,
+                  gaps: Optional[List[Dict[str, Any]]] = None) -> str:
     from charts import display_name
 
     df = prepare(rows)
@@ -261,6 +323,8 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
         out.append(f"• {display_name(pair)}: " + " · ".join(parts))
     if tps is not None:
         out += [""] + tp_balance_lines(tps)
+    if gaps is not None:
+        out += [""] + gap_lines(gaps)
     if lags:
         out += [""] + lag_lines(lags, now)
     out += ["", "Cómo leerlo: si el R por operación se mantiene positivo mientras crecen las operaciones, el sistema "
@@ -313,13 +377,14 @@ def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: O
 
     now = now or datetime.now(timezone.utc)
     tps = load_tp_outcomes() if rows is None else None
+    gaps = load_gap_outcomes() if rows is None else None
     rows = load_closed() if rows is None else rows
     refs = backtest_refs()
     from shared.config import followed_pairs, load_trading_config
 
     pairs = followed_pairs(load_trading_config()) or None
     lags = load_lags(bus, pairs or settings.forex_pairs) if bus is not None else None
-    text = build_balance(rows, now, refs, pairs, lags, tps)
+    text = build_balance(rows, now, refs, pairs, lags, tps, gaps)
     for label, send in (("Telegram", lambda: telegram.send_message(text, markdown=False)),
                         ("correo", lambda: email.send_message("📊 Balance semanal de señales", text))):
         try:
@@ -364,7 +429,7 @@ def main():
 
         pairs = followed_pairs(load_trading_config()) or settings.forex_pairs
         print(build_balance(load_closed(), datetime.now(timezone.utc), backtest_refs(), pairs,
-                            load_lags(EventBus(), pairs), load_tp_outcomes()))
+                            load_lags(EventBus(), pairs), load_tp_outcomes(), load_gap_outcomes()))
 
 
 if __name__ == "__main__":

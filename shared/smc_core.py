@@ -79,6 +79,20 @@ def order_blocks(df: pd.DataFrame) -> List[Dict[str, Any]]:
     return out
 
 
+def impulse_gap(highs, lows, bull: bool, impulse: int) -> Optional[bool]:
+    """
+    ¿El impulso del OB dejó un hueco (FVG)? `highs` y `lows` empiezan en la vela OB; `impulse` =
+    velas del impulso. Hay hueco si la mecha de una vela no toca la de dos velas antes, entre la
+    vela OB y la siguiente al fin del impulso. None = aún falta esa última vela para saberlo.
+    Solo se mide (fijado el 2026-12-14, antes de ver resultados): no filtra entradas.
+    """
+    need = impulse + 2
+    h, l = list(highs)[:need], list(lows)[:need]
+    if any((l[k + 2] > h[k]) if bull else (h[k + 2] < l[k]) for k in range(len(h) - 2)):
+        return True
+    return False if len(h) == need else None
+
+
 def nearest_ob(obs: List[Dict[str, Any]], price: float, bull: bool) -> Optional[Dict[str, Any]]:
     """El OB alcista más cercano por debajo (o con el precio dentro); el bajista, por encima."""
     cands = [ob for ob in obs if ob["dir"] == ("alcista" if bull else "bajista")
