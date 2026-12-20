@@ -5,6 +5,15 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-20 (examen de reentrenamiento, solo medición) · DESKTOP-QQ3KOCN
+
+- El usuario quiere que el sistema **aprenda**. Hasta hoy solo medía: el modelo se entrenó una vez y en cada redeploy se reentrena sin examen.
+- **Examen de reentrenamiento trimestral** (reglas fijadas antes de verlo en `config.yaml`, `reentrenamiento`): campeón = modelo sin reentrenar (datos hasta el inicio del trimestre pasado); retador = con 3 meses más de datos; examen = cada hora del trimestre que ninguno vio. Se compara el error de sus probabilidades (Brier) con IC 95 % por semanas: EL NUEVO ACIERTA MÁS / MENOS / SIN DIFERENCIA CLARA. **Nunca cambia el modelo en vivo**; no suma combinaciones al Bonferroni.
+- En el servidor lo lanza el monitoring (proceso aparte, `ENABLE_RETRAIN_EXAM`) a los 4 días de terminar cada trimestre; guarda en `retrain_exams` (**esquema v7**) y avisa por Telegram y correo. A mano: `python scripts/examen_reentrenamiento.py [--trimestre 2026-T3] [--datos-locales]`.
+- Primer examen con los datos de esta PC (2026-T3, julio–septiembre): **SIN DIFERENCIA CLARA en los tres**. El reentrenado se equivoca un poco menos en todos, pero dentro del azar. Ninguno de los dos sabe más que "adivinar el promedio" (de −1 % a +1.4 %): coincide con P16. Informe en `reports/20261220_2332_reentrenamiento_2026-T3/`.
+- Antes de esto: el pull falló por cambios locales (pre-registro `order_block` del 2026-12-13); quedaron en un stash porque el remoto ya traía `ob_filtro_h4` y el arreglo del vencimiento.
+- **Siguiente paso:** commit + push y redeploy. En el log debe salir "✅ Esquema de la BD al día" (v7) y "🎓 Lanzando el examen de reentrenamiento 2026-T3"; luego llega el aviso. En la revisión del 2027-02-09: decidir si el reentrenado reemplaza al modelo cuando acierta más (pre-registrar esa regla) y arreglar P13 para que el modelo en vivo quede fijo entre exámenes.
+
 ## 2026-12-14 (prueba del filtro de 4 horas, preparada sin correr) · DESKTOP-RQRNV1C
 
 - El usuario vio subidas del oro que el sistema no tomó. Entre el 24/11 y el 14/12 la tendencia de 4 h nunca fue alcista, así que la práctica OB solo dio ventas (5); sin el filtro habría dado también 4 compras. No se calculó si ganaban.

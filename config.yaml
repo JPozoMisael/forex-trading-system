@@ -320,6 +320,43 @@ ob_filtro_h4:
   financiamiento_anual_pct: 3.0
   pruebas_previas: 42
 
+# --------------------------------------------------------------------------
+# Examen de reentrenamiento, SOLO MEDICIÓN. Fijado el 2026-12-20, antes de programarlo y de
+# ver resultados. Pregunta: ¿el modelo aprende de lo que pasó? Es decir, ¿un modelo entrenado
+# con los últimos 3 meses de datos (que incluyen las horas en que se equivocó) predice mejor
+# que el que había, en meses que ninguno de los dos vio?
+#   - Cada trimestre (enero, abril, julio, octubre), por instrumento de produccion.activos,
+#     con la sección `modelo` sin cambiar nada:
+#       campeón = entrenado con los anios_historia años anteriores al inicio del trimestre
+#                 PASADO (es el modelo que habría si no se reentrena);
+#       retador = lo mismo, hasta el inicio del trimestre que se examina (3 meses más de datos).
+#     Examen: cada vela H1 del trimestre que se examina. Ninguno de los dos la vio.
+#   - Lo que se mide, por vela y por lado (compra y venta): si tocó el objetivo antes que el
+#     stop (la misma etiqueta del entrenamiento, con los costes del instrumento). Error de cada
+#     modelo = Brier: (probabilidad que dio - lo que pasó)^2, promedio de compra y venta.
+#     Menos error = acierta más.
+#   - Veredicto: diferencia de error (retador - campeón) con intervalo del 95 % por bootstrap
+#     de semanas completas (horas seguidas comparten el futuro; n_bootstrap, semilla fija):
+#       EL NUEVO ACIERTA MÁS si el intervalo queda entero por debajo de 0;
+#       EL NUEVO ACIERTA MENOS si queda entero por encima;
+#       SIN DIFERENCIA CLARA en otro caso.
+#     "Habría reemplazado al modelo" solo con EL NUEVO ACIERTA MÁS.
+#   - Solo informativo, no cambia el veredicto: error de "adivinar siempre el promedio" (la
+#     tasa de aciertos del entrenamiento del campeón): si un modelo no lo mejora, no sabe más
+#     que el promedio. Y las horas en que cada modelo habría operado (probabilidad >= umbral):
+#     cuántas, % que tocó el objetivo o el stop y R aproximado.
+#   - El examen corre solo en el servidor (monitoring) cuando pasan dias_espera días del fin
+#     del trimestre (hace falta el futuro de las últimas velas). Lo guarda en retrain_exams y
+#     avisa por Telegram y correo. A mano: python scripts/examen_reentrenamiento.py
+#   - modo: medicion. NUNCA reemplaza el modelo en vivo ni cambia una operación. No es una
+#     estrategia nueva: no suma combinaciones al Bonferroni. Dejar que reemplace el modelo es
+#     una decisión aparte (revisión del 2027-02-09) y entonces sí se pre-registra.
+reentrenamiento:
+  modo: medicion
+  dias_espera: 4
+  n_bootstrap: 2000
+  semilla: 42
+
 # Instrumentos que opera el strategy-engine (cada uno con su modelo). Solo se
 # añaden los que cumplan la regla de arriba.
 # Resultado del 2026-10-28 (reports/20261028_1541_instrumentos.md): en H1 cumplen

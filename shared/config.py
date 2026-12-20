@@ -151,6 +151,8 @@ class Settings:
     enable_weekly_balance: bool = _get_bool("ENABLE_WEEKLY_BALANCE", "true")
     weekly_balance_day: int = int(os.getenv("WEEKLY_BALANCE_DAY", "6"))
     weekly_balance_time: str = os.getenv("WEEKLY_BALANCE_TIME", "16:00")
+    # Examen de reentrenamiento cada trimestre (config.yaml, reentrenamiento): solo medición
+    enable_retrain_exam: bool = _get_bool("ENABLE_RETRAIN_EXAM", "true")
     # Desafío de cuenta pequeña en el reporte: cómo iría una cuenta de CHALLENGE_START_BALANCE que
     # copiara las operaciones cerradas (modelo y práctica) arriesgando CHALLENGE_RISK_PCT % de su saldo.
     # Solo informativo: no abre órdenes. CHALLENGE_START (AAAA-MM-DD) = desde cuándo contar; vacío = todas.
@@ -187,6 +189,7 @@ class Settings:
     key_strategy_state_prefix: str = "state:strategy:"
     key_daily_report_sent: str = "state:daily_report:last_sent"
     key_weekly_balance_sent: str = "state:weekly_balance:last_sent"
+    key_retrain_exam_done: str = "state:retrain_exam:last_done"
     # Atraso de los datos: lista por par con cuántos minutos después del cierre llegó cada vela
     key_data_lag_prefix: str = "state:data_lag:"
 

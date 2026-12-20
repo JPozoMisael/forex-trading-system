@@ -309,6 +309,33 @@ CREATE TABLE IF NOT EXISTS signal_context (
 );
 
 -- -------------------------------------------------------------------------------------
+-- 6d. retrain_exams — examen trimestral de reentrenamiento (escribe: scripts/
+--     examen_reentrenamiento.py, lanzado por el monitoring). ¿Un modelo con 3 meses más
+--     de datos predice mejor que el que había? SOLO MEDICIÓN: nunca cambia el modelo en
+--     vivo. Reglas en config.yaml, sección reentrenamiento. Sin CHECK: es solo registro.
+-- -------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retrain_exams (
+    trimestre      TEXT             NOT NULL,              -- p. ej. 2026-T3 (el examinado)
+    pair           TEXT             NOT NULL,
+    granularity    TEXT             NOT NULL,
+    examen_desde   TIMESTAMPTZ,                            -- velas examinadas: [desde, hasta)
+    examen_hasta   TIMESTAMPTZ,
+    campeon_hasta  TIMESTAMPTZ,                            -- fin de los datos de cada modelo
+    retador_hasta  TIMESTAMPTZ,
+    horas          INTEGER,
+    error_campeon  DOUBLE PRECISION,                       -- Brier medio (menos = acierta más)
+    error_retador  DOUBLE PRECISION,
+    error_promedio DOUBLE PRECISION,                       -- adivinar siempre la tasa de aciertos
+    diferencia     DOUBLE PRECISION,                       -- retador - campeón
+    ic_bajo        DOUBLE PRECISION,                       -- IC 95 % por bootstrap de semanas
+    ic_alto        DOUBLE PRECISION,
+    veredicto      TEXT,
+    detalle        JSONB            NOT NULL DEFAULT '{}', -- todo el resultado (operaciones, modelos)
+    created_at     TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    PRIMARY KEY (trimestre, pair, granularity)
+);
+
+-- -------------------------------------------------------------------------------------
 -- 7. backtest_runs — cada corrida de backtest/validación con su veredicto (fase 2 del plan).
 --    Guarda lo necesario para reproducirla: datos, periodo, parámetros y commit del código.
 -- -------------------------------------------------------------------------------------
@@ -485,4 +512,7 @@ VALUES (5, 'signal_context: order blocks, liquidez y estructura de cada señal, 
 ON CONFLICT (version) DO NOTHING;
 INSERT INTO schema_version (version, description)
 VALUES (6, 'Órdenes limitadas: estado working y grupo propio de la práctica OB en el índice de una por par')
+ON CONFLICT (version) DO NOTHING;
+INSERT INTO schema_version (version, description)
+VALUES (7, 'retrain_exams: examen trimestral de reentrenamiento (solo medición)')
 ON CONFLICT (version) DO NOTHING;

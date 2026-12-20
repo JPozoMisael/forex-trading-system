@@ -25,6 +25,7 @@ from daily_report import due_slot, send_daily_report
 from trade_report import send_trade_report
 from signal_chart import send_signal_report
 from weekly_balance import maybe_send_weekly_balance
+from retrain_job import maybe_start_retrain_exam
 
 log = get_logger(__name__)
 
@@ -164,7 +165,7 @@ def _maybe_send_report(bus: EventBus, checker: HealthChecker, notifier, email_no
 
 
 def _health_monitor_loop(checker: HealthChecker, notifier: TelegramNotifier, email_notifier: EmailNotifier, bus: EventBus):
-    """Hilo periódico: salud del sistema cada 60 s, reporte diario y balance semanal a su hora."""
+    """Hilo periódico: salud cada 60 s, reporte diario, balance semanal y examen trimestral a su hora."""
     log.info("Iniciando monitor periódico de salud...")
     alerts = AlertState()
     while running:
@@ -199,6 +200,12 @@ def _health_monitor_loop(checker: HealthChecker, notifier: TelegramNotifier, ema
                 maybe_send_weekly_balance(bus, email_notifier, notifier)
         except Exception:
             log.exception("Error generando el balance semanal")
+
+        try:
+            if settings.enable_retrain_exam:
+                maybe_start_retrain_exam(bus)
+        except Exception:
+            log.exception("Error lanzando el examen de reentrenamiento")
 
         for _ in range(60):  # Chequeo cada 60 segundos
             if not running:
