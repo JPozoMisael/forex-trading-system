@@ -30,8 +30,10 @@ import pandas as pd
 
 from ml.retrain_exam import MEJOR, PEOR, ExamNotReady, ExamPlan, last_complete_quarter, plan_from_name, run_exam
 from shared.config import instrument_config, load_trading_config, settings
+from shared.timefmt import zona
 
-WARMUP_DAYS = 120  # velas antes del entrenamiento para los indicadores (EMA 200, etc.)
+WARMUP_DAYS = 120
+TELEGRAM_MAX_TRAMOS = 8  # por instrumento; el correo y el informe llevan todos  # velas antes del entrenamiento para los indicadores (EMA 200, etc.)
 
 UPSERT = """
 INSERT INTO retrain_exams (trimestre, pair, granularity, examen_desde, examen_hasta, campeon_hasta, retador_hasta,
@@ -82,6 +84,31 @@ def _ops(o: dict) -> str:
     return f"{o['n']} horas · objetivo {_pct(o['pct_tp'])} · R aprox. {o['r_aprox']:+.2f}"
 
 
+def tramo_text(t: dict) -> str:
+    """Un tramo de horas seguidas en que el reentrenado habría operado, en palabras."""
+    from shared.timefmt import fmt_local
+
+    icon = "🟢" if t["lado"] == "compra" else "🔴"
+    res = [f"objetivo {t['objetivo']}" if t["objetivo"] else "", f"stop {t['stop']}" if t["stop"] else "",
+           f"ninguno {t['ninguno']}" if t["ninguno"] else ""]
+    both = ("también el actual" if t["tambien_campeon"] == t["horas"] else
+            "solo el reentrenado" if not t["tambien_campeon"] else
+            f"el actual en {t['tambien_campeon']} de {t['horas']}")
+    return (f"{icon} {t['lado']} · {fmt_local(t['desde'])} · {t['horas']} h (prob. hasta {t['prob_max'] * 100:.0f} %): "
+            f"{', '.join(x for x in res if x)} · R aprox. {t['r_aprox']:+.2f} · {both}")
+
+
+def tramos_lines(r: dict, limit: int = 0) -> list:
+    tramos = r.get("horas_retador") or []
+    if not tramos:
+        return ["El reentrenado no habría operado ninguna hora."]
+    shown = tramos[:limit] if limit else tramos
+    lines = [tramo_text(t) for t in shown]
+    if len(tramos) > len(shown):
+        lines.append(f"… y {len(tramos) - len(shown)} tramos más (en el correo)")
+    return lines
+
+
 def pair_md(pair: str, r: dict) -> str:
     skill = lambda e: (1 - e / r["error_promedio"]) * 100 if r["error_promedio"] else float("nan")
     lines = [
@@ -96,8 +123,11 @@ def pair_md(pair: str, r: dict) -> str:
         f"{_ops(r['operaria']['retador'])} |",
         f"| adivinar siempre el promedio | {r['error_promedio']:.4f} | 0 % | — |", "",
         f"Diferencia (retador − campeón): {r['diferencia']:+.5f}, intervalo del 95 % "
-        f"[{r['ic_bajo']:+.5f}, {r['ic_alto']:+.5f}].",
+        f"[{r['ic_bajo']:+.5f}, {r['ic_alto']:+.5f}].", "",
+        f"**Horas en que el reentrenado habría operado** ({zona()}; horas seguidas del mismo lado juntas; "
+        "«objetivo / stop / ninguno» = qué pasó con la operación de cada hora):", "",
     ]
+    lines += [f"- {x}" for x in tramos_lines(r)]
     return "\n".join(lines)
 
 
@@ -122,6 +152,7 @@ def report_md(plan: ExamPlan, results: dict, errors: dict) -> str:
 
 
 def short_text(plan: ExamPlan, results: dict, errors: dict) -> str:
+    """Resumen del aviso: el veredicto de cada instrumento."""
     icon = {MEJOR: "🟢", PEOR: "🔴"}
     lines = [f"🎓 Examen de reentrenamiento {plan.nombre} (solo medición, el modelo no cambió)", "",
              f"¿Un modelo con 3 meses más de datos predice mejor el trimestre "
@@ -158,12 +189,25 @@ def save_db(plan: ExamPlan, gran: str, results: dict) -> None:
             })
 
 
-def notify(subject: str, text: str) -> None:
+def hours_text(pair: str, r: dict, limit: int = 0) -> str:
+    """Las horas en que el reentrenado habría operado en un instrumento (limit=0: todos los tramos)."""
+    o = r["operaria"]["retador"]
+    head = (f"{o['n']} horas, objetivo {_pct(o['pct_tp'])}, R aprox. {o['r_aprox']:+.2f}" if o["n"]
+            else "ninguna hora")
+    return "\n".join([f"📋 {pair}: el reentrenado habría operado {head} ({zona()}):"] + tramos_lines(r, limit))
+
+
+def notify(subject: str, summary: str, results: dict = None) -> None:
+    """Telegram: el resumen y un mensaje por instrumento (cabe en el límite). Correo: todo junto y completo."""
     from email_alerts import EmailNotifier
     from telegram_alerts import TelegramNotifier
 
-    TelegramNotifier().send_message(text, markdown=False)
-    EmailNotifier().send_message(subject, text)
+    results = results or {}
+    telegram = TelegramNotifier()
+    telegram.send_message(summary, markdown=False)
+    for pair, r in results.items():
+        telegram.send_message(hours_text(pair, r, TELEGRAM_MAX_TRAMOS), markdown=False)
+    EmailNotifier().send_message(subject, "\n\n".join([summary] + [hours_text(p, r) for p, r in results.items()]))
 
 
 def main() -> int:
@@ -209,7 +253,7 @@ def main() -> int:
         except Exception as e:
             print(f"[x] No se pudo guardar en la BD: {e}")
     if args.enviar:
-        notify(f"Examen de reentrenamiento {plan.nombre}", short_text(plan, results, errors))
+        notify(f"Examen de reentrenamiento {plan.nombre}", short_text(plan, results, errors), results)
     return 0 if results else 1
 
 

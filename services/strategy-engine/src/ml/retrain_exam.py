@@ -15,7 +15,7 @@ Funciones puras sobre DataFrames (sin BD ni red): el script
 scripts/examen_reentrenamiento.py descarga los datos, guarda y avisa.
 """
 from datetime import timedelta
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import numpy as np
 import pandas as pd
@@ -115,6 +115,30 @@ def trades_summary(data: pd.DataFrame, who: str, threshold: float, rr: float) ->
     return out
 
 
+def retrainer_hours(data: pd.DataFrame, threshold: float, rr: float) -> List[Dict[str, Any]]:
+    """
+    Horas en que el reentrenado (retador) habría operado, agrupadas en tramos: horas seguidas
+    del mismo lado. Por tramo: qué pasó en cada hora (objetivo / stop / ninguno) y en cuántas
+    habría operado también el modelo sin reentrenar (campeón).
+    """
+    step = pd.Timedelta(hours=1) if len(data) < 2 else min(data.index[1:] - data.index[:-1])
+    out: List[Dict[str, Any]] = []
+    for side, name in (("long", "compra"), ("short", "venta")):
+        hours = data[data[f"p_{side}_retador"] >= threshold]
+        if hours.empty:
+            continue
+        block = (hours.index.to_series().diff() != step).cumsum()
+        for _, g in hours.groupby(block.to_numpy()):
+            res = g[f"res_{side}"]
+            tp, sl = int((res == "tp").sum()), int((res == "sl").sum())
+            out.append({"desde": g.index[0].isoformat(), "hasta": g.index[-1].isoformat(), "lado": name,
+                        "horas": len(g), "objetivo": tp, "stop": sl, "ninguno": len(g) - tp - sl,
+                        "r_aprox": (tp * rr - sl) / len(g),
+                        "prob_max": float(g[f"p_{side}_retador"].max()),
+                        "tambien_campeon": int((g[f"p_{side}_campeon"] >= threshold).sum())})
+    return sorted(out, key=lambda t: t["desde"])
+
+
 def compare(data: pd.DataFrame, champion: MLStrategy, cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Resultado del examen de un instrumento (todo lo que se guarda y se informa)."""
     sec = cfg.get("reentrenamiento") or {}
@@ -142,6 +166,7 @@ def compare(data: pd.DataFrame, champion: MLStrategy, cfg: Dict[str, Any]) -> Di
         "aciertos_reales": {"compra": float(hit_l.mean()), "venta": float(hit_s.mean())},
         "operaria": {"campeon": trades_summary(data, "campeon", threshold, rr),
                      "retador": trades_summary(data, "retador", threshold, rr)},
+        "horas_retador": retrainer_hours(data, threshold, rr),
     }
 
 

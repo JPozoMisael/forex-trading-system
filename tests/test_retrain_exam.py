@@ -176,3 +176,57 @@ def test_el_monitoring_lo_lanza_una_vez_por_trimestre():
     assert maybe_start_retrain_exam(bus, datetime(2026, 12, 21, tzinfo=UTC), launched.append) is None
     assert maybe_start_retrain_exam(bus, datetime(2027, 1, 6, tzinfo=UTC), launched.append) == "2026-T4"
     assert launched == ["2026-T3", "2026-T4"]
+
+
+# ------------------------------------------------------------------ horas del reentrenado en el aviso
+
+def _horas():
+    idx = pd.date_range("2026-07-01 10:00", periods=6, freq="h", tz="UTC")
+    return pd.DataFrame({
+        "p_long_retador": [0.55, 0.60, 0.20, 0.52, 0.10, 0.10],
+        "p_long_campeon": [0.51, 0.30, 0.20, 0.10, 0.10, 0.10],
+        "p_short_retador": [0.10, 0.10, 0.10, 0.10, 0.58, 0.10],
+        "p_short_campeon": [0.10, 0.10, 0.10, 0.10, 0.55, 0.10],
+        "res_long": ["tp", "sl", "tp", "ninguno", "sl", "sl"],
+        "res_short": ["sl", "sl", "sl", "sl", "tp", "sl"],
+    }, index=idx)
+
+
+def test_horas_del_reentrenado_en_tramos():
+    from ml.retrain_exam import retrainer_hours
+
+    t = retrainer_hours(_horas(), 0.5, 1.5)
+    assert [(x["lado"], x["horas"], x["objetivo"], x["stop"], x["ninguno"], x["tambien_campeon"]) for x in t] == [
+        ("compra", 2, 1, 1, 0, 1),   # 10:00 y 11:00 seguidas; el actual solo a las 10:00
+        ("compra", 1, 0, 0, 1, 0),   # 13:00: la hora de en medio corta el tramo
+        ("venta", 1, 1, 0, 0, 1),
+    ]
+    assert t[0]["r_aprox"] == pytest.approx((1.5 - 1) / 2) and t[0]["prob_max"] == pytest.approx(0.60)
+
+
+def _script():
+    import importlib.util
+    import os
+
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "examen_reentrenamiento.py")
+    spec = importlib.util.spec_from_file_location("examen_reentrenamiento", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_el_aviso_lista_las_horas_y_recorta_en_telegram():
+    from ml.retrain_exam import retrainer_hours, trades_summary
+
+    mod = _script()
+    data = _horas()
+    r = {"horas_retador": retrainer_hours(data, 0.5, 1.5),
+         "operaria": {"retador": trades_summary(data, "retador", 0.5, 1.5)}}
+    full = mod.hours_text("EUR_USD", r)
+    assert "habría operado 4 horas" in full and full.count("\n") == 3
+    assert "solo el reentrenado" in full and "también el actual" in full and "el actual en 1 de 2" in full
+    short = mod.hours_text("EUR_USD", r, limit=1)
+    assert short.count("\n") == 2 and "y 2 tramos más" in short
+
+    r = {"horas_retador": [], "operaria": {"retador": trades_summary(data.iloc[:0], "retador", 0.5, 1.5)}}
+    assert "no habría operado ninguna hora" in mod.hours_text("EUR_USD", r)
