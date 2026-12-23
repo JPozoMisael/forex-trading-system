@@ -5,6 +5,15 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-23 (hipótesis del techo de 24 h, velas largas, recomendación DEMO/REAL) · DESKTOP-QQ3KOCN
+
+- El usuario vio una compra de práctica en EUR_USD H1 (22/12, entrada 1.06987, SL 1.06753 = 23.3 pips, TP2 1.07336). Llegó **después del segundo impulso**, justo tras una mecha superior larga que rechazó el techo de 24 h (1.07199); al rato el precio iba ~8 pips en contra. El primer impulso (lunes 21, desde el soporte ~1.0670 / OB 15 min) sí habría dado 35–40 pips.
+- Se habló de cerrar antes "a lo seguro": con el mismo stop, objetivos chicos exigen acertar mucho más (15 pips → >61 %, 10 pips → >70 %, sin spread). **No se cambia nada** por una operación.
+- **Hipótesis (sin pre-registrar, no se ha medido):** las compras que salen poco después de un rechazo en el techo de 24 h (y, simétrico, las ventas tras un rechazo en el piso de 24 h) rinden peor que el resto. Falta definir antes de mirar datos: qué es "rechazo" (p. ej. mecha superior ≥ X veces el cuerpo tocando el techo), cuántas velas antes de la señal cuenta, qué estrategias e instrumentos, y la regla de decisión. Sumaría combinaciones al Bonferroni.
+- **Conteo de velas H1 largas** (≥ 2× el ATR de las 14 anteriores, 15 años, solo descriptivo; script en el scratchpad, no en el repo): EUR_USD 13.5/semana (mediana 28 pips), USD_JPY 8.7 (33 pips), oro 10.3 (8.6 USD). Mitad suben y mitad bajan; ~1/3 cierran con mechas grandes. Se concentran 07:00–09:59 Ecuador (Nueva York + datos de EE.UU.; oro 50 %) y 02:00–03:59 (Londres; EUR_USD 27 %). El primer viernes 7:00–8:30 da vela larga en 51–63 % de los casos. Conclusión: previsibles en **cuándo**, no en **hacia dónde**. El usuario propuso scalping con ellas: se desaconsejó (costos y deslizamiento en noticias, la demo no los muestra, no hay datos M1 para medirlo).
+- **Recomendación de cuenta en cada señal** (pedido del usuario, para comparar): línea "CUENTA RECOMENDADA: DEMO/REAL (motivo)" en correo y Telegram. Regla en `config.yaml` (`recomendacion_cuenta`), fail-closed: REAL solo si la fecha es ≥ `real_desde` (2027-02-09), la estrategia está en `estrategias_real` (solo con VENTAJA CON EVIDENCIA; hoy vacía) y el lote mínimo cabe. Hoy todas dicen DEMO. Solo texto. `account_advice` en `email_alerts.py`; tests en `test_my_lot.py`.
+- **Siguiente paso:** el usuario enviará la captura del resultado de esta señal (un ejemplo, no prueba nada). En la revisión del 2027-02-09: decidir si se pre-registra en `config.yaml` y se mide con 15 años de H1.
+
 ## 2026-12-20 (examen de reentrenamiento, solo medición) · DESKTOP-QQ3KOCN
 
 - El usuario quiere que el sistema **aprenda**. Hasta hoy solo medía: el modelo se entrenó una vez y en cada redeploy se reentrena sin examen.

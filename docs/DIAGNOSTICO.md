@@ -4,7 +4,7 @@
 > `python scripts/diagnostico.py --guardar` y queda en [diagnosticos/](diagnosticos/).
 > Actualizar este archivo cada vez que se cierre o aparezca un pendiente.
 
-**Última revisión:** 2026-12-20 · 330 tests pasan.
+**Última revisión:** 2026-12-23 · 335 tests pasan.
 
 ## 1. Qué funciona hoy
 
@@ -25,6 +25,7 @@
 | Reintento del reporte: si falla al armarse se reintenta cada 5 min (3 veces); si falla el correo, se reintenta solo el correo (30 s y 60 s) sin duplicar el Telegram ni la práctica. Si no sale, aviso por Telegram (y por correo si el correo funciona) | ✅ | `main.py` (`_maybe_send_report`), `daily_report.py` (`send_email_with_retry`) |
 | Telegram con gráficos: el reporte de 1:30 y 8:00 llega con los mismos gráficos del correo (álbumes de hasta 10, cada uno con su pie); las señales y operaciones cerradas llegan con el mismo gráfico y explicación del correo. El gráfico se arma una vez y un canal que falla no impide el otro. El oro se expresa en USD, no en "pips" | ✅ | `telegram_alerts.py`, `daily_report.py`, `signal_chart.py`, `trade_report.py` |
 | `EMAIL_RECIPIENT` tolerante: acepta varias direcciones separadas por `,` o `;`, con espacios, saltos de línea o comillas; lo que no tiene @ se ignora con aviso en el log (antes una dirección mal formada hacía fallar todos los correos, probable causa de los correos perdidos del 2026-11-26) | ✅ | `email_alerts.py` |
+| Cuenta recomendada en cada señal (correo y Telegram): "DEMO" o "REAL" con el motivo. Fail-closed: REAL solo con la pausa terminada (`real_desde`), estrategia con VENTAJA CON EVIDENCIA (`estrategias_real`, hoy vacía) y lote mínimo que quepa. Solo texto | ✅ | `config.yaml` (`recomendacion_cuenta`), `email_alerts.py` (`account_advice`), `telegram_alerts.py` |
 | Balance semanal de señales (domingo 16:00 local, Telegram + correo): modelo y práctica por separado, % de aciertos, R por operación, últimos 7 días, si las de mayor probabilidad rinden más y R por instrumento frente al backtest; dice cuándo hay pocas operaciones para concluir. También a mano: `python services/monitoring/src/weekly_balance.py` | ✅ | `weekly_balance.py` |
 | Atraso de los datos medido de forma continua: el data-collector anota cuántos minutos después del cierre llegó cada vela (Redis `state:data_lag:<PAR>`, últimas 1500; también en el log "🕯️ Vela cerrada … llegó X min después del cierre"). El balance semanal muestra por par el atraso normal, el del 90 %, el peor y cuántas velas pasaron de 30 min | ✅ | `shared/data_lag.py`, `data-collector/src/main.py`, `weekly_balance.py` |
 | Análisis por temporalidad en cada señal (diario, 4 h, 1 h, 15 min): tendencia, estructura (BOS/CHoCH), order blocks, FVG, zona premium/descuento, liquidez pendiente y barridos, entrada y lo que está a favor / en contra. Se dibuja en el gráfico (OB en rectángulos, liquidez en morado), se guarda en `signal_context` (esquema v5) y el aviso de cierre lo repite. El balance semanal compara el R con y sin OB, barrido, D+H4 a favor. Definición fija en el docstring de `smc.py`. Solo contexto y medición: el modelo no lo usa | ✅ | `smc.py`, `signal_chart.py`, `trade_report.py`, `weekly_balance.py` |

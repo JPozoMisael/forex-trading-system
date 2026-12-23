@@ -357,6 +357,18 @@ reentrenamiento:
   n_bootstrap: 2000
   semilla: 42
 
+# Recomendación de cuenta en cada señal (correo y Telegram), pedido del usuario 2026-12-23
+# para comparar. Es solo texto: no cambia lo que opera el sistema. Fail-closed:
+# dice REAL solo si se cumplen TODAS:
+#   - la fecha es >= real_desde (fin de la pausa de la cuenta real; revisión del plan);
+#   - la estrategia de la señal está en estrategias_real, que solo admite estrategias con
+#     veredicto VENTAJA CON EVIDENCIA en la validación (hoy ninguna: lista vacía);
+#   - si hay saldo configurado (MY_BALANCE_USD), el lote mínimo cabe en el riesgo.
+# En cualquier otro caso, o si falta esta sección, dice DEMO con el motivo.
+recomendacion_cuenta:
+  real_desde: "2027-02-09"
+  estrategias_real: []
+
 # Instrumentos que opera el strategy-engine (cada uno con su modelo). Solo se
 # añaden los que cumplan la regla de arriba.
 # Resultado del 2026-10-28 (reports/20261028_1541_instrumentos.md): en H1 cumplen

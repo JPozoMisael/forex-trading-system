@@ -337,6 +337,48 @@ def lot_lines(sig: Dict[str, Any]) -> List[str]:
             "comisión). Confirma en tu bróker cuánto vale 1 lote."]
 
 
+def account_advice(sig: Dict[str, Any], now: Optional[datetime] = None,
+                   cfg: Optional[Dict[str, Any]] = None) -> tuple:
+    """
+    ("DEMO" | "REAL", motivo) según config.yaml (recomendacion_cuenta). Fail-closed: REAL solo
+    si la pausa terminó, la estrategia tiene evidencia y el lote cabe; cualquier duda → DEMO.
+    """
+    try:
+        if cfg is None:
+            from shared.config import load_trading_config
+            cfg = load_trading_config()
+        rule = (cfg or {}).get("recomendacion_cuenta") or {}
+        desde = datetime.fromisoformat(str(rule["real_desde"])).replace(tzinfo=timezone.utc)
+        validas = [str(s) for s in (rule.get("estrategias_real") or [])]
+    except Exception as e:
+        log.warning(f"recomendacion_cuenta no se pudo leer ({e}): se recomienda DEMO")
+        return "DEMO", "no se pudo leer la regla de recomendación"
+
+    now = now or datetime.now(timezone.utc)
+    strategy = str(sig.get("strategy_name") or "")
+    reasons = []
+    if strategy == "prueba":
+        return "DEMO", "es una prueba del circuito, no un análisis"
+    if strategy not in validas:
+        tipo = "es práctica y " if strategy in ("practica", "practica_ob") else ""
+        reasons.append(f"{tipo}esta estrategia aún no tiene la evidencia de ventaja exigida para dinero real")
+    if now < desde:
+        reasons.append(f"la cuenta real está en pausa hasta el {desde:%d/%m/%Y}")
+    entry, sl, balance = sig.get("entry_price"), sig.get("stop_loss"), settings.my_balance_usd
+    if balance > 0 and all(isinstance(v, (int, float)) for v in (entry, sl)):
+        res = lot_for_risk(sig.get("pair", ""), balance, settings.my_risk_pct, float(entry), float(sl))
+        if res is not None and res["lots"] <= 0:
+            reasons.append("con tu saldo el lote mínimo arriesga más de lo permitido")
+    if reasons:
+        return "DEMO", "; ".join(reasons)
+    return "REAL", "estrategia validada y fuera de la pausa: usa el lote indicado y el stop siempre"
+
+
+def account_line(sig: Dict[str, Any], now: Optional[datetime] = None) -> str:
+    cuenta, motivo = account_advice(sig, now)
+    return f"CUENTA RECOMENDADA: {cuenta} ({motivo})"
+
+
 def signal_message(sig: Dict[str, Any]):
     """(asunto, cuerpo) del aviso de señal: qué operar, niveles redondeados y por qué lo cree el modelo."""
     from charts import digits, move_text
@@ -365,6 +407,7 @@ def signal_message(sig: Dict[str, Any]):
         subject = f"[Señal] {pair} {side} LIMITADA{kind}"
     lines = [
         f"SEÑAL: {side} {'LIMITADA ' if limit else ''}{pair}{kind}",
+        account_line(sig),
         "----------------------------------------",
         f"Entrada (orden limitada, espera el precio): {px('entry_price')}" if limit else
         f"Entrada aprox.: {px('entry_price')}",

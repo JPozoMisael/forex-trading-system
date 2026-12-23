@@ -48,3 +48,41 @@ def test_telegram_de_respaldo(monkeypatch):
     monkeypatch.setattr(tg, "send_message", lambda t, **k: sent.append(t))
     tg.send_signal_alert(SIG)
     assert "TU LOTE" in sent[0] and "NUEVA SEÑAL" in sent[0] and "Risk Manager" in sent[0]
+
+
+# --- Recomendación de cuenta (config.yaml, recomendacion_cuenta) ---
+from datetime import datetime, timezone
+
+CFG = {"recomendacion_cuenta": {"real_desde": "2027-02-09", "estrategias_real": ["ml"]}}
+ANTES = datetime(2026, 12, 23, tzinfo=timezone.utc)
+DESPUES = datetime(2027, 3, 1, tzinfo=timezone.utc)
+
+
+def test_cuenta_demo_y_real(monkeypatch):
+    monkeypatch.setattr(email_alerts, "settings", replace(settings, my_balance_usd=0.0))
+    ml = dict(SIG, strategy_name="ml")
+    assert email_alerts.account_advice(ml, DESPUES, CFG)[0] == "REAL"
+    c, m = email_alerts.account_advice(ml, ANTES, CFG)
+    assert c == "DEMO" and "pausa" in m
+    c, m = email_alerts.account_advice(SIG, DESPUES, CFG)          # práctica: sin evidencia
+    assert c == "DEMO" and "evidencia" in m
+    assert email_alerts.account_advice(dict(SIG, strategy_name="prueba"), DESPUES, CFG)[0] == "DEMO"
+
+
+def test_cuenta_fail_closed(monkeypatch):
+    monkeypatch.setattr(email_alerts, "settings", replace(settings, my_balance_usd=42.87, my_risk_pct=1.0))
+    oro = {"pair": "XAU_USD", "strategy_name": "ml", "entry_price": 3700.0, "stop_loss": 3675.0}
+    c, m = email_alerts.account_advice(oro, DESPUES, CFG)          # el lote mínimo no cabe
+    assert c == "DEMO" and "lote mínimo" in m
+    assert email_alerts.account_advice(SIG, DESPUES, {})[0] == "DEMO"  # sin la regla → DEMO
+
+
+def test_cuenta_en_los_mensajes_y_config_real(monkeypatch):
+    monkeypatch.setattr(email_alerts, "settings", replace(settings, my_balance_usd=0.0))
+    # config.yaml real: hoy ninguna estrategia tiene evidencia → siempre DEMO
+    assert email_alerts.account_advice(dict(SIG, strategy_name="ml"), DESPUES)[0] == "DEMO"
+    assert "CUENTA RECOMENDADA: DEMO" in email_alerts.signal_message(SIG)[1]
+    tg, sent = telegram_alerts.TelegramNotifier(), []
+    monkeypatch.setattr(tg, "send_message", lambda t, **k: sent.append(t))
+    tg.send_signal_alert(SIG)
+    assert "Cuenta recomendada:* *DEMO*" in sent[0]
