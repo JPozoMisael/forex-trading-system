@@ -27,10 +27,19 @@ DUKASCOPY_INTERVALS = {
 }
 
 
+class _OnlyWarnings(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.WARNING
+
+
 def _dukascopy():
     import dukascopy_python as dk
 
-    logging.getLogger("DUKASCRIPT").setLevel(logging.WARNING)
+    # La librería vuelve a poner su logger en INFO en cada descarga ("current timestamp ...",
+    # ruido en el log cada 40 s). Un filtro sobrevive a ese setLevel: solo pasan avisos y errores.
+    dk_log = logging.getLogger("DUKASCRIPT")
+    if not any(isinstance(f, _OnlyWarnings) for f in dk_log.filters):
+        dk_log.addFilter(_OnlyWarnings())
     return dk
 
 

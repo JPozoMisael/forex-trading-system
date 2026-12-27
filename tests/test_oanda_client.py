@@ -59,6 +59,7 @@ def test_invalid_account_logs_available_ids(monkeypatch, caplog):
     import oanda_client
 
     monkeypatch.setattr(oanda_client, "API", lambda **kw: FailingSummaryAPI())
+    monkeypatch.setattr(oanda_client.log, "propagate", True)   # get_logger no propaga; caplog lee del raíz
     client = OandaClient(api_key="tok", account_id='"12345"')
     assert client.account_id == "12345"  # comillas pegadas por error se eliminan
     with caplog.at_level("ERROR"):

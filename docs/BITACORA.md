@@ -5,6 +5,13 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-27 (log más limpio) · DESKTOP-QQ3KOCN
+
+- El usuario pegó el log del servidor (domingo, mercado cerrado): todo sano; las últimas velas de forex son del 25/12 07:00 UTC y del oro del 24/12 18:00 UTC (cierres de Navidad). Semana de fiestas: volumen ~30–40 % menor del 22 al 31 de diciembre (15 años de H1); lo normal vuelve desde el 5 de enero.
+- Cada línea salía dos veces: algo configura el logger raíz y los nuestros propagaban. `get_logger` ya no propaga (`shared/logger.py`). Las líneas "DUKASCRIPT: current timestamp" (cada 40 s) se ocultan con un filtro que deja pasar solo avisos y errores de la librería (`shared/dukascopy.py`; la librería resetea su nivel a INFO en cada descarga). El test de OANDA que lee el log activa la propagación solo para él.
+- 335 tests pasan.
+- **Siguiente paso:** redeploy y comprobar que el log sale sin duplicados.
+
 ## 2026-12-23 (hipótesis del techo de 24 h, velas largas, recomendación DEMO/REAL) · DESKTOP-QQ3KOCN
 
 - El usuario vio una compra de práctica en EUR_USD H1 (22/12, entrada 1.06987, SL 1.06753 = 23.3 pips, TP2 1.07336). Llegó **después del segundo impulso**, justo tras una mecha superior larga que rechazó el techo de 24 h (1.07199); al rato el precio iba ~8 pips en contra. El primer impulso (lunes 21, desde el soporte ~1.0670 / OB 15 min) sí habría dado 35–40 pips.

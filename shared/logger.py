@@ -35,5 +35,8 @@ def get_logger(name: str) -> logging.Logger:
     )
     handler.setFormatter(formatter)
     logger.addHandler(handler)
+    # Sin propagar: si algo configura el logger raíz (basicConfig de una librería), cada
+    # línea salía dos veces en el log ("... | INFO | x | msg" y "INFO:x:msg").
+    logger.propagate = False
 
     return logger
