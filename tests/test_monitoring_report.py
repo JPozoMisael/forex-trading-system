@@ -751,3 +751,56 @@ def test_sin_reporte_solo_abre_la_practica(monkeypatch):
     assert daily_report.send_daily_report(email, telegram, bus=None, checker=None, now=now) is True
     assert published == ["elegida"]
     assert not email.method_calls and not telegram.method_calls
+
+
+# --- Gráfico detallado de la operación cerrada (trade_chart.py) ---
+
+def test_closed_trade_detailed_chart_notes_and_timeframes():
+    from trade_report import send_trade_report
+
+    candles = _report_data(False).candles
+    trade, order = _closed_trade(candles)
+    order["metadata"] = {"signal": {"confidence": 0.41}}
+    email, tg = _FakeEmail(), _FakeTelegram()
+    now = candles.index[-1].to_pydatetime() + timedelta(hours=1)
+    assert send_trade_report(email, trade, now=now, load=lambda _id: order, fetch=_fake_fetch(candles), telegram=tg)
+    subject, html, text, images = email.html[0]
+    assert images["operacion"][:4] == b"\x89PNG" and images["temporalidades"][:4] == b"\x89PNG"
+    assert "cid:temporalidades" in html
+    assert "LO QUE MUESTRA EL GRÁFICO" in text and "1. Entrada: VENTA" in text and "41 % de confianza" in text
+    assert "Lo más a favor" in text and "Salida: tocó el Stop Loss" in text and ". ." not in text
+    assert tg.photos[0][1] == text and tg.photos[1][0] == images["temporalidades"]
+
+
+def test_trade_path_measures_best_and_worst_point():
+    import pandas as pd
+
+    from trade_chart import trade_path
+
+    idx = pd.date_range("2026-12-01", periods=6, freq="h", tz="UTC")
+    c = pd.DataFrame({"open": [1.10] * 6, "close": [1.10] * 6,
+                      "high": [1.1005, 1.1010, 1.1030, 1.1008, 1.1004, 1.1050],
+                      "low": [1.0995, 1.0990, 1.0998, 1.0980, 1.0996, 1.0999]}, index=idx)
+    t = {"direction": "buy", "entry_price": 1.1000, "stop_loss": 1.0980, "take_profit": 1.1030,
+         "opened_at": idx[1], "closed_at": idx[3], "exit_price": 1.0980}
+    p = trade_path(t, c)
+    assert p["i_fav"] == 2 and abs(p["fav_r"] - 1.5) < 1e-9 and p["i_adv"] == 3 and abs(p["adv_r"] + 1) < 1e-9
+    assert [tp["tocado"] for tp in p["tps"]] == [True, True, False]
+    assert p["despues"]["velas"] == 2 and abs(p["despues"]["fav_move"] - 0.0050) < 1e-9
+
+
+def test_detailed_chart_failure_falls_back_to_simple(monkeypatch):
+    import trade_chart
+    from trade_report import send_trade_report
+
+    def boom(*a, **k):
+        raise RuntimeError("falla del detallado")
+
+    monkeypatch.setattr(trade_chart, "detailed_images", boom)
+    candles = _report_data(False).candles
+    trade, order = _closed_trade(candles)
+    email = _FakeEmail()
+    now = candles.index[-1].to_pydatetime() + timedelta(hours=1)
+    assert send_trade_report(email, trade, now=now, load=lambda _id: order, fetch=_fake_fetch(candles))
+    images = email.html[0][3]
+    assert images["operacion"][:4] == b"\x89PNG" and "temporalidades" not in images

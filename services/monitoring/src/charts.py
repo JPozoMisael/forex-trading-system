@@ -337,7 +337,8 @@ def trade_granularity(duration_minutes: float) -> str:
     return "H4"
 
 
-def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any]) -> bytes:
+def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any],
+               decorate: Optional[Callable] = None, notes: Optional[List[str]] = None) -> bytes:
     """
     Cómo se dio una operación: velas antes, durante y después, la herramienta
     de posición (SL/TP), la entrada (▲/▼), la salida (X), el rango de precios
@@ -345,6 +346,8 @@ def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any
 
     `trade`: direction, entry_price, exit_price, opened_at, closed_at,
     stop_loss, take_profit (pueden faltar), pnl, money_per_unit (opcional).
+    `decorate(ax, df)`: dibuja más cosas cuando el eje ya está ajustado (trade_chart.py).
+    `notes`: líneas de texto que van debajo del gráfico (las notas numeradas).
     """
     df = candles
     dg = digits(pair)
@@ -356,7 +359,9 @@ def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any
     i_out = bar_index(df.index, trade["closed_at"]) if trade.get("closed_at") is not None else None
     end = i_out if i_out is not None else len(df) - 1
 
-    fig, ax = new_figure(size=(11, 6.4))
+    notes = notes or []
+    note_h = 0.17 * len(notes) + (0.15 if notes else 0)  # pulgadas extra para las notas
+    fig, ax = new_figure(size=(11, 6.4 + note_h))
     draw_candles(ax, df)
     draw_emas(ax, df, len(df))
     draw_position(ax, i_in - 0.5, end + 0.5, pair, buy, entry, sl, tp, trade.get("money_per_unit"))
@@ -396,14 +401,24 @@ def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any
                 fontsize=8, color=TEXT_SECONDARY, zorder=9)
 
     ax.set_xlim(-1, len(df) + 4)
+    if decorate is not None:
+        decorate(ax, df)
     time_ticks(ax, df.index, gran)
     style_axes(ax)
     price_tag(ax, df, pair)
     gname = {"M5": "5 minutos", "M15": "15 minutos", "H1": "1 hora", "H4": "4 horas"}.get(gran, gran)
     ax.set_title(f"{display_name(pair)} · {'COMPRA' if buy else 'VENTA'} · velas de {gname}",
                  loc="left", fontsize=11.5, color=TEXT_PRIMARY, pad=10)
-    fig.text(0.01, 0.01, f"Horas: {zona()}. Zona verde: hasta el Take Profit (ganancia). Zona naranja: hasta el "
-             "Stop Loss (pérdida). ▲/▼ entrada, X salida, flecha = recorrido del precio.",
-             fontsize=7.5, color=TEXT_SECONDARY)
-    fig.subplots_adjust(left=0.08, right=0.89, top=0.92, bottom=0.1)
+    height = 6.4 + note_h
+    legend = (f"Horas: {zona()}. Zona verde: hasta el Take Profit (ganancia). Zona naranja: hasta el "
+              "Stop Loss (pérdida). ▲/▼ entrada, X salida, flecha = recorrido del precio.")
+    if decorate is not None:
+        legend += (" ★ verde: lo más a favor; ★ naranja: lo más en contra. Rectángulos: order blocks al entrar; "
+                   "morado: liquidez; azul: BOS/CHoCH; rayado: FVG.")
+    # De abajo hacia arriba (en pulgadas): leyenda, notas, horas del eje y el gráfico
+    fig.text(0.01, 0.08 / height, legend, fontsize=7.2, color=TEXT_SECONDARY, wrap=True, va="bottom")
+    if notes:
+        fig.text(0.01, (0.45 + note_h) / height, "\n".join(notes), fontsize=7.6, color=TEXT_PRIMARY, va="top",
+                 linespacing=1.45)
+    fig.subplots_adjust(left=0.08, right=0.89, top=1 - 0.5 / height, bottom=(0.95 + note_h) / height)
     return to_png(fig)

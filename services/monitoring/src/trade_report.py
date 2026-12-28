@@ -93,7 +93,22 @@ def trade_details(trade: Dict[str, Any], order: Optional[Dict[str, Any]]) -> Dic
         "money_per_unit": units * rate if units and rate else None,
         "r": pnl / risk if pnl is not None and risk else (_num(trade.get("roi_pct")) or 0) / 100 or None,
         "lots": _num(order.get("volume_lots")), "strategy": trade.get("strategy_name") or order.get("strategy_name"),
+        "confidence": _confidence(order),
     }
+
+
+def _confidence(order: Dict[str, Any]) -> Optional[float]:
+    """Confianza de la señal que abrió la orden (metadata.signal.confidence), si está."""
+    meta = order.get("metadata") or {}
+    if isinstance(meta, str):
+        import json
+
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            return None
+    conf = ((meta or {}).get("signal") or {}).get("confidence")
+    return float(conf) if isinstance(conf, (int, float)) else None
 
 
 TF_WORDS = {"M5": "5 minutos", "M15": "15 minutos", "H1": "1 hora", "H4": "4 horas", "D": "1 día"}
@@ -190,6 +205,8 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
 
     footer = f"Horas: {zona()}. Modo simulación (DRY_RUN): no se arriesga dinero real."
     context = entry_context_lines(ctx, t.get("chart_gran"))
+    if t.get("notas"):
+        context = ["", "📝 LO QUE MUESTRA EL GRÁFICO (los números están dibujados):"] + t["notas"] + context
     text = "\n".join([subject, "", story, ""] + [f"{k}: {v}" for k, v in rows] + context + ["", footer])
     color = UP if won else DOWN
     trs = "".join(f"<tr><td style='padding:4px 10px;color:{TEXT_SECONDARY};border-bottom:1px solid {GRID}'>{k}</td>"
@@ -198,6 +215,7 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
 <h1 style="font-size:19px;margin:0 0 6px">{display_name(pair)} · {side} cerrada · <span style="color:{color}">{money}</span></h1>
 <p style="font-size:13px;margin:0 0 10px">{story}</p>
 {'<img src="cid:operacion" alt="Gráfico de la operación" style="width:100%;max-width:900px">' if has_chart else ''}
+{'<img src="cid:temporalidades" alt="La operación en varias temporalidades" style="width:100%;max-width:900px">' if t.get("con_temporalidades") else ''}
 <table style="border-collapse:collapse;font-size:13px;margin-top:8px">{trs}</table>
 <pre style="font-family:Arial,Helvetica,sans-serif;white-space:pre-wrap;font-size:13px">{escape(chr(10).join(context).strip())}</pre>
 <p style="font-size:12px;color:{TEXT_SECONDARY}">{footer}</p>
@@ -206,7 +224,10 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
 
 
 def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) -> Dict[str, bytes]:
-    """{"operacion": png} o {} si no hay velas o el gráfico falla."""
+    """
+    {"operacion": png, "temporalidades": png} con el gráfico detallado (trade_chart.py). Si el detallado
+    falla, el gráfico simple de siempre; {} si no hay velas o falla todo.
+    """
     try:
         minutes = t["duration_minutes"] or (t["closed_at"] - t["opened_at"]).total_seconds() / 60
         gran = trade_granularity(minutes)
@@ -214,6 +235,16 @@ def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) ->
         candles = trade_candles(t["pair"], t["opened_at"], t["closed_at"], gran, now, fetch=fetch)
         t["mejor_r"] = best_r(t, candles)
         if len(candles) >= 5:
+            try:
+                from trade_chart import detailed_images
+
+                out = detailed_images(t, candles, gran, now, fetch=fetch)
+                t["notas"] = out.pop("notas", [])
+                t["con_temporalidades"] = "temporalidades" in out
+                return out
+            except Exception:
+                log.exception("No se pudo dibujar el gráfico detallado; se envía el simple")
+                t["notas"], t["con_temporalidades"] = [], False
             return {"operacion": plot_trade(t["pair"], candles, gran, t)}
         log.warning(f"Sin velas para dibujar la operación de {t['pair']}; se envía sin gráfico.")
     except Exception:
@@ -267,6 +298,9 @@ def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = No
                 telegram.send_photo(images["operacion"], text)
             else:
                 telegram.send_message(text, markdown=False)
+            if "temporalidades" in images:
+                telegram.send_photo(images["temporalidades"],
+                                    f"{display_name(t['pair'])} · la operación en diario, 4 horas, 1 hora y 15 minutos")
         except Exception:
             log.exception("No se pudo enviar la operación por Telegram")
     return sent
