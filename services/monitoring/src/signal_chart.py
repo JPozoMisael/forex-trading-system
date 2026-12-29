@@ -664,12 +664,21 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
 
             remember(getattr(telegram, "links", None), signal_key(sig.get("pair"), sig.get("strategy_name"),
                                                                   sig.get("timestamp")), card_id)
-            if detail:  # segundo mensaje, como respuesta a la tarjeta: se puede ignorar
+            # Segundo mensaje, como respuesta a la tarjeta: el contexto corto (el detalle largo solo va al correo)
+            try:
+                from bidask import mt5_levels
+                from signal_card import context_lines
+
+                short = "\n".join(context_lines(sig, smc_an, mt5_levels(sig, live), fib))
+            except Exception:
+                log.exception("No se pudo armar el contexto corto; va el detalle completo")
+                short = detail
+            if short:
                 send_long = getattr(telegram, "send_long", None)
                 if send_long:
-                    send_long(detail, reply_to=card_id)
+                    send_long(short, reply_to=card_id)
                 else:
-                    telegram.send_message(detail, markdown=False, reply_to=card_id)
+                    telegram.send_message(short, markdown=False, reply_to=card_id)
         except Exception:
             log.exception("No se pudo enviar la señal por Telegram")
     sent = False

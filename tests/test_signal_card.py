@@ -80,3 +80,27 @@ def test_charts_are_4k():
     import charts
 
     assert 11 * charts.DPI >= 3840
+
+
+def test_context_is_short_and_does_not_repeat_the_card():
+    from signal_card import context_lines
+
+    sig = _sig(entry_price=161.993, stop_loss=161.853, take_profit=162.273)
+    an = {"tfs": {"D": {"tendencia": "alcista"}, "H4": {"tendencia": "mixta"}, "H1": {"tendencia": "mixta"}},
+          "ob_favor": ("H4", {"dir": "alcista", "bottom": 161.776, "top": 162.002, "tocado": False}),
+          "liquidez": [{"nombre": "mínimos iguales", "precio": 162.552, "estado": "pendiente"},
+                       {"nombre": "mínimos iguales", "precio": 161.766, "estado": "pendiente"},
+                       {"nombre": "máximo", "precio": 162.100, "estado": "barrida"}],
+          "objetivo_liquidez": {"nombre": "máximo de Asia", "precio": 162.859}}
+    fib = [("M5", {"ratio": 1.4, "zona": "fuera"}), ("H4", {"ratio": 0.55, "zona": "dorada", "a_favor": True})]
+    lines = context_lines(sig, an, mt5_levels(sig, 0.7), fib)
+    text = "\n".join(lines)
+    assert len(lines) <= 8
+    assert "Tendencia: Diario ↑ · 4 h ↕ · 1 h ↕" in text
+    assert "Entra en: OB alcista de 4 h 161.776–162.002 (sin tocar)" in text
+    assert "Liquidez más cercana: arriba 162.552 · abajo 161.766" in text
+    assert "Objetivo natural: máximo de Asia 162.859 (+86.6 pips)" in text
+    assert "Fibonacci 4 h: entrada en el 55 % (zona 50–61.8 %) · a favor" in text
+    assert "Spread ahora 0.7 pips" in text
+    assert "TP1" not in text and "Stop" not in text and "Vencimiento" not in text  # eso ya está en la tarjeta
+    assert context_lines({"pair": "EUR_USD"})[-1].startswith("📧")

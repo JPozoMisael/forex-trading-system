@@ -15,7 +15,7 @@ from shared.targets import tp_levels
 
 SIDE = {"buy": "COMPRA", "sell": "VENTA"}
 KIND = {"practica": "práctica", "prueba": "prueba", "practica_ob": "práctica OB", "ML_LightGBM": "modelo"}
-DETAIL_HINT = "📚 Detalle (temporalidades, order blocks, Fibonacci, soportes) en el mensaje de abajo."
+DETAIL_HINT = "📚 Contexto abajo · análisis completo en el correo."
 
 
 def _num(v) -> Optional[float]:
@@ -104,3 +104,56 @@ def signal_card(sig: Dict[str, Any], ba: Optional[Dict[str, Any]] = None, smc_an
         if abs(close - entry) > 1e-12:
             lines.append(f"Ahora {close:.{dg}f} · faltan {move_text(pair, abs(close - entry))} para la entrada.")
     return lines
+
+
+ARROW = {"alcista": "↑", "bajista": "↓"}
+TF_SHORT = {"D": "Diario", "H4": "4 h", "H1": "1 h", "M15": "15 min", "M5": "5 min"}
+
+
+def context_lines(sig: Dict[str, Any], an: Optional[Dict[str, Any]] = None, ba: Optional[Dict[str, Any]] = None,
+                  fib: Optional[list] = None) -> List[str]:
+    """
+    Segundo mensaje de Telegram: el contexto en ~7 líneas SIN repetir la tarjeta (pedido del usuario: el detalle
+    de 50 líneas "sigue siendo mucho texto"). El análisis completo sigue en el correo y en signal_context.
+    """
+    pair = sig.get("pair") or ""
+    dg = digits(pair)
+    entry = _num(sig.get("entry_price"))
+    lines = [f"📚 CONTEXTO · {display_name(pair)}"]
+    if an and an.get("tfs"):
+        lines.append("Tendencia: " + " · ".join(f"{TF_SHORT.get(g, g)} {ARROW.get(t['tendencia'], '↕')}"
+                                                for g, t in an["tfs"].items()))
+        if an.get("ob_favor"):
+            g, ob = an["ob_favor"]
+            lines.append(f"Entra en: OB {ob['dir']} de {TF_SHORT.get(g, g)} {ob['bottom']:.{dg}f}–{ob['top']:.{dg}f}"
+                         f" ({'ya tocado' if ob.get('tocado') else 'sin tocar'})")
+        if entry is not None:
+            liq = [x for x in an.get("liquidez") or [] if x.get("estado") == "pendiente"]
+            up = min((x for x in liq if x["precio"] > entry), key=lambda x: x["precio"], default=None)
+            down = max((x for x in liq if x["precio"] < entry), key=lambda x: x["precio"], default=None)
+            parts = [f"arriba {up['precio']:.{dg}f}" for _ in [0] if up] + \
+                    [f"abajo {down['precio']:.{dg}f}" for _ in [0] if down]
+            if parts:
+                lines.append("Liquidez más cercana: " + " · ".join(parts))
+            x = an.get("objetivo_liquidez")
+            if x:
+                lines.append(f"Objetivo natural: {x['nombre']} {x['precio']:.{dg}f} "
+                             f"({move_text(pair, x['precio'] - entry, signed=True)})")
+    for g, r in fib or []:
+        if g in ("H4", "D") and r:
+            where = (f"en el {r['ratio'] * 100:.0f} %" if 0 <= r["ratio"] <= 1 else "fuera del movimiento")
+            lines.append(f"Fibonacci {TF_SHORT.get(g, g)}: entrada {where}"
+                         + (" (zona 50–61.8 %)" if r["zona"] == "dorada" else "")
+                         + (" · a favor" if r.get("a_favor") else ""))
+            break
+    if ba and ba.get("actual") is not None:
+        lines.append(f"Spread ahora {move_text(pair, ba['actual'] * _pip(pair))} (típico "
+                     f"{move_text(pair, ba['tipico'] * _pip(pair))})")
+    lines.append("📧 El análisis completo (todas las temporalidades y order blocks) va en el correo.")
+    return lines
+
+
+def _pip(pair: str) -> float:
+    from shared.fx import get_pip_size
+
+    return get_pip_size(pair)
