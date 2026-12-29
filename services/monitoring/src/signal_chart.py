@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from charts import (DOWN, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, TIMEFRAMES, UP, digits,
+from charts import (HEADER_ROOM, PAGE_BG, PAGE_MUTED, PAGE_RULE, PAGE_TEXT, DOWN, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, TIMEFRAMES, UP, digits,
                     display_name, draw_candles, draw_emas, draw_position, fetch_recent, fit_ylim, instrument_band,
                     move_text,
                     new_figure, price_tag, style_axes, time_ticks, timeframe_summary, to_png)
@@ -43,7 +43,7 @@ log = get_logger(__name__)
 BARS = 72        # velas que se ven en el gráfico (3 días en H1)
 LOOKBACK = 120   # velas donde se buscan soportes y resistencias
 PIVOT = 3        # velas a cada lado para que un máximo/mínimo cuente como giro
-ZONE_COLORS = {"resistencia": "#c0392b", "soporte": "#2a78d6"}
+ZONE_COLORS = {"resistencia": "#f23645", "soporte": "#2962ff"}
 CONTEXT_TFS = ("D", "H4")  # temporalidades mayores que se leen además de la del gráfico
 TF_NAMES = {**{g: n for g, (n, _) in TIMEFRAMES.items()}, "H1": "1 hora", "M5": "5 minutos"}
 
@@ -201,12 +201,12 @@ def timeframe_lines(sig: Dict[str, Any], trends: List[Tuple[str, str]]) -> List[
 
 
 def candle_lines(pair: str, an: Dict[str, Any]) -> List[str]:
-    return [f"Última vela {'alcista (verde)' if an['alcista'] else 'bajista (naranja)'}: "
+    return [f"Última vela {'alcista (verde)' if an['alcista'] else 'bajista (roja)'}: "
             f"cuerpo {move_text(pair, an['cuerpo'])}, mecha superior {move_text(pair, an['mecha_sup'])}, "
             f"mecha inferior {move_text(pair, an['mecha_inf'])}."] + [f"  · {n}" for n in an["notas"]]
 
 
-LIQ_COLOR = "#8e44ad"
+LIQ_COLOR = "#ba68c8"
 
 
 def draw_smc(ax, an: Dict[str, Any], index: pd.DatetimeIndex, entry: float, lo: float, hi: float, dg: int) -> int:
@@ -310,7 +310,7 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     extra = [entry, lv["techo_24h"], lv["piso_24h"]] + [z["precio"] for z in lv["resistencias"] + lv["soportes"]]
     extra += [float(v) for v in (sl, tp) if isinstance(v, (int, float))] + [p for p, _ in targets]
     extra += [m["precio"] for m in marks or []]
-    fit_ylim(ax, df, extra)
+    fit_ylim(ax, df, extra, top_room=HEADER_ROOM)
     if fib:
         from fib_signal import draw_fib
 
@@ -345,12 +345,12 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     ax.set_title(f"{display_name(pair)} · velas de {tf} · señal de {'COMPRA' if buy else 'VENTA'}{kind}", loc="left",
                  fontsize=11.5, color=TEXT_PRIMARY, pad=10)
     fig.text(0.01, 0.01, f"Horas: {zona()}. Rojo: resistencias (techos donde el precio giró a la baja). Azul: "
-             "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/naranja: hasta el TP2 "
-             "(donde cierra el sistema) y hasta el stop." + ((" Rectángulos: order blocks vigentes (verde: compra; naranja: venta)." if n_obs else
+             "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/rojo: hasta el TP2 "
+             "(donde cierra el sistema) y hasta el stop." + ((" Rectángulos: order blocks vigentes (verde: compra; rojo: venta)." if n_obs else
                                 " Sin order blocks vigentes en este rango de precios.")
                                + " Morado punteado: liquidez." if smc_an else "")
              + (" Dorado: Fibonacci del último movimiento (franja: 50–61.8 %)." if fib else ""), fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
-    fig.subplots_adjust(left=0.08, right=0.89, top=0.92, bottom=0.1)
+    fig.subplots_adjust(left=0.03, right=0.9, top=0.92, bottom=0.1)
     return to_png(fig)
 
 
@@ -364,7 +364,7 @@ GUIDE = [
     ("Soporte (piso)", "precio donde antes el precio giró al alza. Si lo rompe, a veces se convierte en resistencia."),
     ("EMA 50 / 200", "promedios del precio. Por encima = tendencia alcista; por debajo = bajista."),
     ("Order block (rectángulo)", "la última vela de color contrario antes de un impulso fuerte que rompió el máximo o "
-                                 "mínimo de las 20 velas anteriores. Verde = alcista (zona de compra), naranja = "
+                                 "mínimo de las 20 velas anteriores. Verde = alcista (zona de compra), rojo = "
                                  "bajista (zona de venta). Deja de valer cuando una vela cierra al otro lado."),
     ("Liquidez (línea morada)", "máximos o mínimos iguales, el máximo/mínimo de ayer o de la sesión asiática: ahí "
                                 "se acumulan stops. Barrido = el precio los cruza con la mecha y vuelve."),
@@ -518,13 +518,13 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
            if "senal" in images else "")
     guide_img = ('<img src="cid:guia" alt="Guía: partes de una vela, velas de rechazo, soporte y resistencia" '
                  'style="width:100%;max-width:900px">' if "guia" in images else "")
-    html = f"""<html><body style="font-family:Arial,sans-serif;background:{SURFACE};color:{TEXT_PRIMARY}">
+    html = f"""<html><body style="font-family:Arial,sans-serif;background:{PAGE_BG};color:{PAGE_TEXT}">
 <pre style="font-family:Arial,sans-serif;white-space:pre-wrap;font-size:14px">{escape(text_full)}</pre>
 {img}
 <h3 style="font-size:15px">Cómo leer el gráfico</h3>
 {guide_img}
-<ul style="font-size:13px;color:{TEXT_SECONDARY}">{guide_html}</ul>
-<p style="font-size:12px;color:{TEXT_SECONDARY}">Las temporalidades, order blocks, liquidez, soportes, resistencias y
+<ul style="font-size:13px;color:{PAGE_MUTED}">{guide_html}</ul>
+<p style="font-size:12px;color:{PAGE_MUTED}">Las temporalidades, order blocks, liquidez, soportes, resistencias y
 mechas son una ayuda para entrenar el ojo y se guardan para medir si ayudan: el modelo no los usa para decidir. Lo
 que sí pesó está en "POR QUÉ".</p>
 </body></html>"""

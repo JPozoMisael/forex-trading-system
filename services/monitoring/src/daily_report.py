@@ -34,7 +34,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from charts import (DOWN, DPI, EMA_COLORS, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, TIMEFRAMES, UP,
+from charts import (AXIS, HEADER_ROOM, draw_emas, style_axes, PAGE_BG, PAGE_MUTED, PAGE_RULE, PAGE_TEXT, DOWN, DPI, EMA_COLORS, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, TIMEFRAMES, UP,
                     bar_index as _bar_index, digits as _digits, display_name, draw_fibonacci, draw_position,
                     duration_text, fetch_recent, fibonacci_levels, move_text, plot_timeframes, price_tag,
                     timeframe_summary)
@@ -174,9 +174,11 @@ def trade_stats(closed: pd.DataFrame, initial_balance: float) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- gráfico
 
+SESSION_FILL = "#363a45"  # franja de sesiones sobre el fondo oscuro
+
+
 def plot_chart(data: ReportData) -> bytes:
     full = data.candles
-    emas = {p: full["close"].ewm(span=p, adjust=False).mean() for p in EMA_COLORS}
     df = full.iloc[-CHART_BARS:]
     x = range(len(df))
     fib = fibonacci_levels(df)
@@ -196,10 +198,8 @@ def plot_chart(data: ReportData) -> bytes:
         ax.add_patch(plt.Rectangle((i - 0.35, body_lo), 0.7, max(body_hi - body_lo, 1e-6),
                                    facecolor=color, edgecolor=color, linewidth=0.6, zorder=3))
 
-    # EMAs (calculadas con toda la historia cargada para que converjan)
-    for p, color in EMA_COLORS.items():
-        ax.plot(list(x), emas[p].iloc[-CHART_BARS:].to_numpy(), color=color, linewidth=1.6,
-                label=f"EMA {p}", zorder=4)
+    # EMAs (calculadas con toda la historia cargada para que converjan); valores arriba a la izquierda
+    draw_emas(ax, full, len(df))
 
     draw_fibonacci(ax, df, data.pair)
 
@@ -247,7 +247,7 @@ def plot_chart(data: ReportData) -> bytes:
         active = [in_session(name, ts) for ts in df.index]
         for i, on in zip(x, active):
             if on:
-                ax_s.add_patch(plt.Rectangle((i - 0.5, y - 0.4), 1.0, 0.8, facecolor=GRID, edgecolor="none"))
+                ax_s.add_patch(plt.Rectangle((i - 0.5, y - 0.4), 1.0, 0.8, facecolor=SESSION_FILL, edgecolor="none"))
     if plan:  # la franja está vacía en el futuro: ahí se explica la zona del plan
         ax_s.annotate(f"← ahora · el modelo mira\n{int(plan.get('horizonte_velas') or 24)} velas adelante →",
                       xy=((len(df) - 0.5 + plan_end) / 2, 0.5), ha="center", va="center", fontsize=7.5,
@@ -272,23 +272,18 @@ def plot_chart(data: ReportData) -> bytes:
             prices += [float(v) for v in data.open_orders[col].dropna()]
     lo, hi = min(prices), max(prices)
     pad = (hi - lo) * 0.05
-    ax.set_ylim(lo - pad, hi + pad)
-    ax.grid(axis="y", color=GRID, linewidth=0.6)
-    for a in (ax, ax_s):
-        for side in ("top", "right"):
-            a.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            a.spines[side].set_color(GRID)
-        a.tick_params(colors=TEXT_SECONDARY, labelsize=8)
-    ax_s.tick_params(axis="y", length=0)
+    ax.set_ylim(lo - pad, hi + pad + (hi - lo) * HEADER_ROOM)
+    style_axes(ax)  # tema TradingView: escala de precios a la derecha
+    for side in ("top", "right"):
+        ax_s.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax_s.spines[side].set_color(AXIS)
+    ax_s.tick_params(colors=TEXT_SECONDARY, labelsize=8, length=0)
 
     price_tag(ax, df, data.pair)
     close = float(df["close"].iloc[-1])
     ax.set_title(f"{display_name(data.pair)} {data.granularity} · últimos {len(df)} periodos · cierre {close:.{dg}f} · "
                  f"Fibonacci del movimiento {fib['tendencia']}", loc="left", fontsize=11, color=TEXT_PRIMARY, pad=10)
-    legend = ax.legend(loc="upper left", frameon=False, fontsize=8)
-    for t in legend.get_texts():
-        t.set_color(TEXT_PRIMARY)
     fig.text(0.01, 0.005, f"Días y horas en {zona()}. {sessions_local_text(data.now)}\n"
              "Fibonacci, EMAs y sesiones son contexto visual: el modelo no los usa. ▲/▼ entrada de una operación "
              "cerrada, X salida." + (" Zona clara a la derecha: la operación que haría el modelo si entrara ahora."
@@ -667,13 +662,13 @@ def _news_section(news: Optional[Dict[str, Any]]) -> Tuple[List[str], str]:
                             for e in n.get("efectos", []))
         lines.append(f"{n['titulo']} — {n['explicacion']}" + (f" [{effects}]" if effects else ""))
         rows.append(f"<li style='margin-bottom:6px'><b>{escape(n['titulo'])}</b>"
-                    + (f" <span style='color:{TEXT_SECONDARY}'>· {escape(effects)}</span>" if effects else "")
+                    + (f" <span style='color:{PAGE_MUTED}'>· {escape(effects)}</span>" if effects else "")
                     + f"<br>{escape(n['explicacion'])}</li>")
     summary = news.get("resumen", "")
     lines += [f"En resumen: {summary}", note]
     html = (f"<p style='font-size:13px;margin:0 0 8px'><b>En resumen:</b> {escape(summary)}</p>"
             f"<ul style='font-size:13px;margin:0 0 8px;padding-left:18px'>{''.join(rows)}</ul>"
-            f"<p style='font-size:12px;color:{TEXT_SECONDARY};margin:0'>{note} ↑ suele subir · ↓ suele bajar · "
+            f"<p style='font-size:12px;color:{PAGE_MUTED};margin:0'>{note} ↑ suele subir · ↓ suele bajar · "
             f"↕ incierto. Se leyeron {news.get('titulares', 0)} titulares.</p>")
     return lines, html
 
@@ -758,13 +753,13 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
     if news_on:
         world_lines, world_body = _news_section(world_news)
         lines += ["", "🌍 LO QUE ESTÁ MOVIENDO EL MUNDO:"] + [f"  {t}" for t in world_lines]
-        world_html = (f"<h2 style='font-size:15px;margin:22px 0 8px;color:{TEXT_PRIMARY}'>🌍 Lo que está moviendo el "
+        world_html = (f"<h2 style='font-size:15px;margin:22px 0 8px;color:{PAGE_TEXT}'>🌍 Lo que está moviendo el "
                       f"mundo</h2>{world_body}")
     practice_html = ""
     if practice_on:
         practice_text, practice_stats = _practice_section(practice, datas)
         lines += ["", "🎯 OPERACIÓN DE PRÁCTICA:", f"  {practice_text}"] + [f"  {t}" for t in practice_stats]
-        practice_html = (f"<h2 style='font-size:15px;margin:22px 0 8px;color:{TEXT_PRIMARY}'>🎯 Operación de práctica</h2>"
+        practice_html = (f"<h2 style='font-size:15px;margin:22px 0 8px;color:{PAGE_TEXT}'>🎯 Operación de práctica</h2>"
                          + "".join(f"<p style='font-size:13px;margin:0 0 8px'>{t}</p>"
                                    for t in [practice_text] + practice_stats))
     lines += ["", sessions_now]
@@ -793,13 +788,13 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
 
     # HTML
     def table(headers, rows):
-        th = "".join(f"<th style='text-align:left;padding:4px 10px;color:{TEXT_SECONDARY};font-weight:600;"
-                     f"border-bottom:1px solid {GRID}'>{h}</th>" for h in headers)
-        trs = "".join("<tr>" + "".join(f"<td style='padding:4px 10px;border-bottom:1px solid {GRID}'>{c}</td>"
+        th = "".join(f"<th style='text-align:left;padding:4px 10px;color:{PAGE_MUTED};font-weight:600;"
+                     f"border-bottom:1px solid {PAGE_RULE}'>{h}</th>" for h in headers)
+        trs = "".join("<tr>" + "".join(f"<td style='padding:4px 10px;border-bottom:1px solid {PAGE_RULE}'>{c}</td>"
                                        for c in r) + "</tr>" for r in rows)
         return f"<table style='border-collapse:collapse;font-size:13px'><tr>{th}</tr>{trs}</table>"
 
-    h2 = f"style='font-size:15px;margin:22px 0 8px;color:{TEXT_PRIMARY}'"
+    h2 = f"style='font-size:15px;margin:22px 0 8px;color:{PAGE_TEXT}'"
     p = "style='font-size:13px;margin:0 0 8px'"
     parts = []
     for s in sections:
@@ -830,7 +825,7 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
         parts.append(f"""
 <h2 {h2}>{s['name']} · precio {s['close']}</h2>
 <p {p}>{s['detail']}</p>
-{f"<p style='font-size:12px;color:{TEXT_SECONDARY};margin:0 0 8px'>{s['ref']}</p>" if s['ref'] else ""}
+{f"<p style='font-size:12px;color:{PAGE_MUTED};margin:0 0 8px'>{s['ref']}</p>" if s['ref'] else ""}
 {f"<p {p}>{s['plan_text']}</p>" if s['plan_text'] else ""}
 <img src="cid:grafico_{s['pair']}" alt="Gráfico de {s['name']}" style="width:100%;max-width:900px">
 {why_html}
@@ -846,7 +841,7 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
         live_html = (f"<h2 {h2}>¿Se cumplen las probabilidades del modelo? (acumulado en vivo)</h2>"
                      + (table(["Instrumento", "Operación", "Probabilidad", "Horas con resultado", "Dijo (media)",
                                "Tocó objetivo"], live_rows) if live_rows else "")
-                     + f"<p style='font-size:12px;color:{TEXT_SECONDARY}'>Si el modelo funciona, «Tocó objetivo» sube "
+                     + f"<p style='font-size:12px;color:{PAGE_MUTED}'>Si el modelo funciona, «Tocó objetivo» sube "
                        f"junto con la probabilidad y en «50 % o más» supera el 45 %, que es donde empata con los costos. "
                        f"En la prueba de 2023-2026 fue casi plano (~35 % en todos los tramos). Hacen falta cientos de "
                        f"horas para que esta tabla diga algo; horas seguidas comparten futuro.</p>")
@@ -860,7 +855,7 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
     if history:
         history_html = (f"<h2 {h2}>Historial de operaciones cerradas</h2>"
                         + table(["Abierta", "Instrumento", "Tipo", "Operación", "Confianza", "Lote", "Resultado", "R"], history)
-                        + f"<p style='font-size:12px;color:{TEXT_SECONDARY}'>Modelo = señal del 50 % o más (mueve el "
+                        + f"<p style='font-size:12px;color:{PAGE_MUTED}'>Modelo = señal del 50 % o más (mueve el "
                           f"balance). Práctica = la mejor del reporte aunque no llegue (se cuenta aparte). Confianza = "
                           f"probabilidad que dio el modelo al abrir. Lote = el de la cuenta simulada de "
                           f"${datas[0].initial_balance:,.0f} arriesgando {settings.risk_per_trade_pct:g} %.</p>")
@@ -872,20 +867,20 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
                           + "".join(f"<p {p}>{t}</p>" for t in challenge_lines)
                           + (table(["Abierta", "Instrumento", "Tipo", "Resultado", "Arriesgó", "Lote", "Saldo"],
                                    challenge_rows) if challenge_rows else "")
-                          + f"<p style='font-size:12px;color:{TEXT_SECONDARY}'>Es un cálculo: no se abre ninguna "
+                          + f"<p style='font-size:12px;color:{PAGE_MUTED}'>Es un cálculo: no se abre ninguna "
                             f"orden. Se ajusta en Dokploy con CHALLENGE_START_BALANCE, CHALLENGE_TARGET, "
                             f"CHALLENGE_RISK_PCT y CHALLENGE_START.</p>")
 
-    html = f"""<html><body style="font-family:Arial,Helvetica,sans-serif;color:{TEXT_PRIMARY};background:{SURFACE};max-width:900px">
+    html = f"""<html><body style="font-family:Arial,Helvetica,sans-serif;color:{PAGE_TEXT};background:{PAGE_BG};max-width:900px">
 <h1 style="font-size:19px;margin:0 0 4px">{title} · {', '.join(display_name(d.pair) for d in datas)} · velas de {first.granularity}</h1>
-<div style="color:{TEXT_SECONDARY};font-size:13px">{when} Modo simulación (DRY_RUN): no se arriesga dinero real.<br>{sessions_now}</div>
+<div style="color:{PAGE_MUTED};font-size:13px">{when} Modo simulación (DRY_RUN): no se arriesga dinero real.<br>{sessions_now}</div>
 
 <h2 {h2}>{'✅ Sistema funcionando' if ok else '⚠️ Hay componentes con fallo'}</h2>
 {table(["Componente", "", "Detalle"], health_rows)}
 
 <h2 {h2}>📰 Noticias de impacto alto (próximas 24 h)</h2>
 {table(["Hora", "Moneda", "Noticia", "Previsión", "Anterior", "Afecta a"], news_rows) if news_rows else ""}
-<p style="font-size:12px;color:{TEXT_SECONDARY};margin:6px 0 0">{news_note}</p>
+<p style="font-size:12px;color:{PAGE_MUTED};margin:6px 0 0">{news_note}</p>
 {world_html}
 {practice_html}
 {''.join(parts)}
@@ -896,7 +891,7 @@ def build_report(datas, events: Optional[List[Dict[str, Any]]] = (), practice=No
 
 <h2 {h2}>Acumulado desde el inicio (todos los instrumentos)</h2>
 {table(["", ""], stats_rows)}
-<p style="font-size:12px;color:{TEXT_SECONDARY}">{ref} El modelo no tiene ventaja probada: este periodo sirve para comprobarlo.</p>
+<p style="font-size:12px;color:{PAGE_MUTED}">{ref} El modelo no tiene ventaja probada: este periodo sirve para comprobarlo.</p>
 {history_html}
 {challenge_html}
 </body></html>"""

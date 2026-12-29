@@ -31,9 +31,9 @@ from shared.timefmt import fmt_local, zona
 
 log = get_logger(__name__)
 
-LIQ_COLOR = "#8e44ad"
-STRUCT_COLOR = "#2a78d6"
-NOTE_COLOR = "#34495e"
+LIQ_COLOR = "#ba68c8"
+STRUCT_COLOR = "#42a5f5"
+NOTE_COLOR = "#5d606b"
 # Temporalidades del análisis y de la imagen de 4 paneles: velas que se muestran en cada panel
 TF_PANELS = {"D": ("Diario", 60), "H4": ("4 horas", 60), "H1": ("1 hora", 72), "M15": ("15 minutos", 80)}
 TF_SHORT = {"D": "diario", "H4": "4 h", "H1": "1 h", "M15": "15 min"}
@@ -362,11 +362,11 @@ def plot_trade_timeframes(pair: str, frames: Dict[str, pd.DataFrame], t: Dict[st
     instrument_band(fig, pair)
     fig.suptitle(f"{display_name(pair)} · {'COMPRA' if buy else 'VENTA'} {entry:.{dg}f} en varias temporalidades",
                  x=0.01, ha="left", fontsize=12, color=TEXT_PRIMARY)
-    fig.text(0.01, 0.008, f"Horas: {zona()}. Franja: el tiempo que estuvo abierta (verde ganó, naranja perdió). "
-             "Líneas: entrada (negra), stop (naranja), objetivo (verde); EMA 50 (azul) y 200 (gris).\n"
+    fig.text(0.01, 0.008, f"Horas: {zona()}. Franja: el tiempo que estuvo abierta (verde ganó, roja perdió). "
+             "Líneas: entrada (blanca), stop (rojo), objetivo (verde); EMA 50 (azul) y 200 (gris).\n"
              "Tendencia al entrar: alcista si precio > EMA 50 > EMA 200, bajista al revés, si no mixta. "
              "El modelo decide solo con velas de 1 hora.", fontsize=7, color=TEXT_SECONDARY)
-    fig.subplots_adjust(left=0.07, right=0.97, top=0.9, bottom=0.1, hspace=0.4, wspace=0.22)
+    fig.subplots_adjust(left=0.03, right=0.93, top=0.9, bottom=0.1, hspace=0.4, wspace=0.14)
     return to_png(fig)
 
 

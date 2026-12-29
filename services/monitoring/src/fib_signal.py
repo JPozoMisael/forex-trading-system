@@ -13,7 +13,7 @@ import pandas as pd
 
 from charts import FIB_RATIOS, SURFACE, digits, fibonacci_levels
 
-FIB_COLOR = "#b8860b"  # dorado oscuro: no se confunde con soportes, resistencias, OB ni liquidez
+FIB_COLOR = "#e0b23a"  # dorado: no se confunde con soportes, resistencias, OB ni liquidez
 CONTEXT_BARS = {"H4": 90, "D": 90}
 LABEL_ORDER = (0.618, 0.5, 0.0, 1.0, 0.382, 0.786, 0.236)  # prioridad de las etiquetas en el gráfico  # las mismas ventanas que el reporte diario
 

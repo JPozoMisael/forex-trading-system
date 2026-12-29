@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from charts import (DOWN, GRID, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, UP, digits, display_name, duration_text,
+from charts import (PAGE_BG, PAGE_MUTED, PAGE_RULE, PAGE_TEXT, DOWN, GRID, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, UP, digits, display_name, duration_text,
                     move_text, plot_trade, trade_granularity)
 from shared.config import GRANULARITY_MINUTES, settings
 from shared.fx import quote_to_usd_rate
@@ -212,16 +212,16 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
         context = ["", "📝 LO QUE MUESTRA EL GRÁFICO (los números están dibujados):"] + t["notas"] + context
     text = "\n".join([subject, "", story, ""] + [f"{k}: {v}" for k, v in rows] + context + ["", footer])
     color = UP if won else DOWN
-    trs = "".join(f"<tr><td style='padding:4px 10px;color:{TEXT_SECONDARY};border-bottom:1px solid {GRID}'>{k}</td>"
-                  f"<td style='padding:4px 10px;border-bottom:1px solid {GRID}'>{v}</td></tr>" for k, v in rows)
-    html = f"""<html><body style="font-family:Arial,Helvetica,sans-serif;color:{TEXT_PRIMARY};background:{SURFACE};max-width:900px">
+    trs = "".join(f"<tr><td style='padding:4px 10px;color:{PAGE_MUTED};border-bottom:1px solid {PAGE_RULE}'>{k}</td>"
+                  f"<td style='padding:4px 10px;border-bottom:1px solid {PAGE_RULE}'>{v}</td></tr>" for k, v in rows)
+    html = f"""<html><body style="font-family:Arial,Helvetica,sans-serif;color:{PAGE_TEXT};background:{PAGE_BG};max-width:900px">
 <h1 style="font-size:19px;margin:0 0 6px">{display_name(pair)} · {side} cerrada · <span style="color:{color}">{money}</span></h1>
 <p style="font-size:13px;margin:0 0 10px">{story}</p>
 {'<img src="cid:operacion" alt="Gráfico de la operación" style="width:100%;max-width:900px">' if has_chart else ''}
 {'<img src="cid:temporalidades" alt="La operación en varias temporalidades" style="width:100%;max-width:900px">' if t.get("con_temporalidades") else ''}
 <table style="border-collapse:collapse;font-size:13px;margin-top:8px">{trs}</table>
 <pre style="font-family:Arial,Helvetica,sans-serif;white-space:pre-wrap;font-size:13px">{escape(chr(10).join(context).strip())}</pre>
-<p style="font-size:12px;color:{TEXT_SECONDARY}">{footer}</p>
+<p style="font-size:12px;color:{PAGE_MUTED}">{footer}</p>
 </body></html>"""
     return subject, html, text
 

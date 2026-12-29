@@ -3,7 +3,7 @@ Gráficos estilo TradingView para los correos (reporte y operación cerrada).
 
 - Velas, EMA 50/200, retrocesos de Fibonacci y etiqueta del precio actual.
 - Herramienta "Posición larga/corta": zona verde hasta el Take Profit y zona
-  naranja hasta el Stop Loss, con pips (o USD/oz en el oro), dinero y la
+  roja hasta el Stop Loss, con pips (o USD/oz en el oro), dinero y la
   relación riesgo/beneficio.
 - "Rango de precios" y "Rango de fechas": cuánto se movió el precio y cuánto
   duró la operación.
@@ -26,15 +26,23 @@ from shared.config import GRANULARITY_MINUTES
 from shared.fx import get_pip_size
 from shared.timefmt import fmt_hora, local_tz, zona
 
-# Colores (skill dataviz, modo claro). Alcista/bajista = slots validados verde y naranja.
-SURFACE = "#fcfcfb"
-TEXT_PRIMARY = "#0b0b0b"
-TEXT_SECONDARY = "#52514e"
-GRID = "#e4e3df"
-REFERENCE = "#8a8984"
-UP = "#1baf7a"
-DOWN = "#eb6834"
-EMA_COLORS = {50: "#2a78d6", 200: TEXT_SECONDARY}
+# Gráficos con el tema oscuro de TradingView (pedido del usuario, 2026-12-29)
+SURFACE = "#131722"         # fondo del gráfico
+TEXT_PRIMARY = "#d1d4dc"
+TEXT_SECONDARY = "#9598a1"
+GRID = "#222631"            # rejilla tenue
+AXIS = "#2a2e39"            # borde de las escalas de precio y tiempo
+REFERENCE = "#6a6d78"
+UP = "#26a69a"              # vela alcista de TradingView
+DOWN = "#ef5350"            # vela bajista
+EMA_COLORS = {50: "#2962ff", 200: "#b2b5be"}
+WATERMARK = "#ffffff"
+HEADER_ROOM = 0.16  # espacio libre arriba para el encabezado (precios y EMAs) sin tapar niveles
+# Páginas de los correos: siguen claras (las imágenes oscuras van dentro)
+PAGE_BG = "#fcfcfb"
+PAGE_TEXT = "#0b0b0b"
+PAGE_MUTED = "#52514e"
+PAGE_RULE = "#e4e3df"
 FIB_RATIOS = (0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
 
 DPI = 170  # nitidez en pantallas de alta densidad (celular)
@@ -152,12 +160,15 @@ def new_figure(rows: int = 1, cols: int = 1, size=(11, 6.2), **kw):
 
 
 def style_axes(ax):
-    ax.grid(axis="y", color=GRID, linewidth=0.6)
-    for side in ("top", "right"):
+    """Como TradingView: rejilla tenue en los dos ejes, escala de precios a la derecha, sin marcas."""
+    ax.grid(axis="both", color=GRID, linewidth=0.6)
+    ax.set_axisbelow(True)
+    for side in ("top", "left"):
         ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(GRID)
-    ax.tick_params(colors=TEXT_SECONDARY, labelsize=8)
+    for side in ("right", "bottom"):
+        ax.spines[side].set_color(AXIS)
+    ax.yaxis.tick_right()
+    ax.tick_params(colors=TEXT_SECONDARY, labelsize=8, length=0, pad=5)
 
 
 def draw_candles(ax, df: pd.DataFrame, width: float = 0.7):
@@ -172,13 +183,20 @@ def draw_candles(ax, df: pd.DataFrame, width: float = 0.7):
 
 
 def draw_emas(ax, full: pd.DataFrame, bars: int, legend: bool = True):
+    """EMAs; con `legend`, sus valores arriba a la izquierda como los indicadores de TradingView."""
+    lines = []
     for p, series in emas(full).items():
         ax.plot(range(min(bars, len(full))), series.iloc[-bars:].to_numpy(), color=EMA_COLORS[p],
-                linewidth=1.5, label=f"EMA {p}", zorder=4)
+                linewidth=1.3, label=f"EMA {p}", zorder=4)
+        lines.append((p, float(series.iloc[-1])))
     if legend:
-        lg = ax.legend(loc="upper left", frameon=False, fontsize=8)
-        for t in lg.get_texts():
-            t.set_color(TEXT_PRIMARY)
+        for k, (p, v) in enumerate(lines):
+            ax.text(0.008, 0.94 - 0.038 * k, f"EMA {p}  {v:.{_value_digits(v)}f}", transform=ax.transAxes,
+                    fontsize=7.8, color=EMA_COLORS[p], va="top", zorder=11)
+
+
+def _value_digits(v: float) -> int:
+    return 1 if v >= 10000 else 2 if v >= 500 else 3 if v >= 50 else 5
 
 
 def draw_fibonacci(ax, df: pd.DataFrame, pair: str, fontsize: float = 7.5):
@@ -190,21 +208,62 @@ def draw_fibonacci(ax, df: pd.DataFrame, pair: str, fontsize: float = 7.5):
         ax.axhline(price, color=REFERENCE, linewidth=0.8, linestyle=(0, (2, 3)), zorder=1)
         if abs(price - close) < span * 0.035:
             continue  # la etiqueta del precio actual ocupa ese lugar
+        # Dentro del gráfico, pegada a la escala de precios (que ahora está a la derecha)
         ax.annotate(f"{ratio * 100:.1f}%  {price:.{dg}f}", xy=(1.0, price), xycoords=("axes fraction", "data"),
-                    xytext=(6, 0), textcoords="offset points", va="center", fontsize=fontsize,
-                    color=TEXT_SECONDARY)
+                    xytext=(-4, 2), textcoords="offset points", ha="right", va="bottom", fontsize=fontsize,
+                    color=TEXT_SECONDARY, zorder=6)
     return fib
 
 
-def price_tag(ax, df: pd.DataFrame, pair: str, fontsize: float = 8):
-    """Etiqueta del último precio sobre el eje derecho, como en TradingView."""
+def price_tag(ax, df: pd.DataFrame, pair: str, fontsize: float = 8, header: bool = True):
+    """
+    Etiqueta del último precio sobre la escala de precios, como en TradingView.
+    Con `header`: además el símbolo como marca de agua y la línea de apertura,
+    máximo, mínimo y cierre de la última vela arriba a la izquierda.
+    """
     last = df.iloc[-1]
     color = UP if last["close"] >= last["open"] else DOWN
+    dg = digits(pair)
     ax.axhline(last["close"], color=color, linewidth=0.8, linestyle=(0, (1, 2)), zorder=1)
-    ax.annotate(f"{last['close']:.{digits(pair)}f}", xy=(1.0, last["close"]), xycoords=("axes fraction", "data"),
-                xytext=(6, 0), textcoords="offset points", va="center", fontsize=fontsize, color="white",
-                fontweight="bold", zorder=9,
-                bbox=dict(boxstyle="square,pad=0.25", facecolor=color, edgecolor="none"))
+    ax.annotate(f"{last['close']:.{dg}f}", xy=(1.0, last["close"]), xycoords=("axes fraction", "data"),
+                xytext=(1, 0), textcoords="offset points", va="center", fontsize=fontsize, color="white",
+                fontweight="bold", zorder=12, annotation_clip=False,
+                bbox=dict(boxstyle="square,pad=0.3", facecolor=color, edgecolor="none"))
+    if header:
+        tv_header(ax, df, pair)
+
+
+def tf_label(index: pd.DatetimeIndex) -> str:
+    """'5', '15', '1H', '4H', 'D': la temporalidad como la escribe TradingView."""
+    if len(index) < 2:
+        return ""
+    minutes = int(pd.Series(index).diff().dropna().min().total_seconds() // 60)
+    return "D" if minutes >= 1440 else f"{minutes // 60}H" if minutes >= 60 else str(minutes)
+
+
+def tv_header(ax, df: pd.DataFrame, pair: str):
+    """Marca de agua con el símbolo y línea "USD/JPY · 5 · Dukascopy  A… M… m… C… +x (+y %)" arriba a la izquierda."""
+    tf = tf_label(df.index)
+    ax.text(0.5, 0.5, f"{pair.upper().replace('_', '')}{', ' + tf if tf else ''}", transform=ax.transAxes,
+            ha="center", va="center", fontsize=44, color=WATERMARK, alpha=0.045, fontweight="bold", zorder=0)
+    last = df.iloc[-1]
+    prev = float(df["close"].iloc[-2]) if len(df) > 1 else float(last["open"])
+    o, h, l, c = (float(last[k]) for k in ("open", "high", "low", "close"))
+    dg = digits(pair)
+    color = UP if c >= o else DOWN
+    chg = c - prev
+    parts = [(f"{pair.upper().replace('_', '/')} · {tf} · Dukascopy   ", TEXT_PRIMARY)]
+    for name, v in (("A ", o), ("Máx ", h), ("Mín ", l), ("C ", c)):
+        parts += [(name, TEXT_SECONDARY), (f"{v:.{dg}f}  ", color)]
+    parts.append((f"{'+' if chg >= 0 else '−'}{abs(chg):.{dg}f} ({chg / prev * 100:+.2f} %)", color))
+    # Un texto por trozo, encadenados en puntos (no dependen del tamaño final del eje) para colorear cada valor
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    x_pt = 0.0
+    for text, col in parts:
+        t = ax.annotate(text, xy=(0.008, 0.985), xycoords="axes fraction", xytext=(x_pt, 0),
+                        textcoords="offset points", fontsize=7.8, color=col, va="top", zorder=11)
+        x_pt += t.get_window_extent(renderer=renderer).width * 72 / fig.dpi
 
 
 def time_ticks(ax, index: pd.DatetimeIndex, gran: str, max_ticks: int = 7):
@@ -236,12 +295,15 @@ def time_ticks(ax, index: pd.DatetimeIndex, gran: str, max_ticks: int = 7):
     ax.set_xticklabels(labels, fontsize=7.5, color=TEXT_SECONDARY)
 
 
-def fit_ylim(ax, df: pd.DataFrame, extra: List[float] = (), bottom_room: float = 0.0):
-    """Ajusta el eje Y a las velas y a `extra` (SL, TP...); `bottom_room` deja espacio libre abajo."""
+def fit_ylim(ax, df: pd.DataFrame, extra: List[float] = (), bottom_room: float = 0.0, top_room: float = 0.0):
+    """
+    Ajusta el eje Y a las velas y a `extra` (SL, TP...); `bottom_room` deja espacio libre abajo y
+    `top_room` arriba (para el encabezado de TradingView: precios y EMAs).
+    """
     prices = [float(df["low"].min()), float(df["high"].max())] + [float(p) for p in extra if p is not None]
     lo, hi = min(prices), max(prices)
     pad = (hi - lo) * 0.06 or hi * 0.001
-    ax.set_ylim(lo - pad - (hi - lo) * bottom_room, hi + pad)
+    ax.set_ylim(lo - pad - (hi - lo) * bottom_room, hi + pad + (hi - lo) * top_room)
 
 
 def bar_index(index: pd.DatetimeIndex, ts) -> Optional[int]:
@@ -323,7 +385,7 @@ def plot_timeframes(pair: str, frames: Dict[str, pd.DataFrame]) -> bytes:
         draw_candles(ax, df)
         draw_emas(ax, full, len(df), legend=False)
         draw_fibonacci(ax, df, pair, fontsize=6.5)
-        price_tag(ax, df, pair, fontsize=7)
+        price_tag(ax, df, pair, fontsize=7, header=False)
         s = timeframe_summary(full, pair, bars)
         ax.set_xlim(-1, len(df))
         fit_ylim(ax, df)
@@ -340,7 +402,7 @@ def plot_timeframes(pair: str, frames: Dict[str, pd.DataFrame]) -> bytes:
     fig.text(0.01, 0.008, f"Horas: {zona()}. Líneas: EMA 50 (azul), EMA 200 (gris), Fibonacci (punteado) y "
              "último precio.\nTendencia alcista = precio sobre EMA 50 y EMA 50 sobre EMA 200 (bajista al revés; "
              "si no, mixta). Es contexto: el modelo decide solo con velas de 1 hora.", fontsize=7, color=TEXT_SECONDARY)
-    fig.subplots_adjust(left=0.07, right=0.89, top=0.9, bottom=0.09, hspace=0.38, wspace=0.32)
+    fig.subplots_adjust(left=0.03, right=0.93, top=0.9, bottom=0.09, hspace=0.38, wspace=0.14)
     return to_png(fig)
 
 
@@ -404,7 +466,7 @@ def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any
                     bbox=dict(boxstyle="round,pad=0.3", facecolor=SURFACE, edgecolor=color))
 
     extra = [entry] + [float(v) for v in (sl, tp, exit_p) if v is not None]
-    fit_ylim(ax, df, extra, bottom_room=0.1)
+    fit_ylim(ax, df, extra, bottom_room=0.1, top_room=HEADER_ROOM)
     # Rango de fechas: corchete en el espacio libre de abajo, con la duración
     y0, y1 = ax.get_ylim()
     yb = y0 + (y1 - y0) * 0.025
@@ -429,15 +491,15 @@ def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any
     ax.set_title(f"{display_name(pair)} · {'COMPRA' if buy else 'VENTA'} · velas de {gname}",
                  loc="left", fontsize=11.5, color=TEXT_PRIMARY, pad=10)
     height = 6.4 + note_h
-    legend = (f"Horas: {zona()}. Zona verde: hasta el Take Profit (ganancia). Zona naranja: hasta el "
+    legend = (f"Horas: {zona()}. Zona verde: hasta el Take Profit (ganancia). Zona roja: hasta el "
               "Stop Loss (pérdida). ▲/▼ entrada, X salida, flecha = recorrido del precio.")
     if decorate is not None:
-        legend += (" ★ verde: lo más a favor; ★ naranja: lo más en contra. Rectángulos: order blocks al entrar; "
+        legend += (" ★ verde: lo más a favor; ★ roja: lo más en contra. Rectángulos: order blocks al entrar; "
                    "morado: liquidez; azul: BOS/CHoCH; rayado: FVG.")
     # De abajo hacia arriba (en pulgadas): leyenda, notas, horas del eje y el gráfico
     fig.text(0.01, 0.08 / height, legend, fontsize=7.2, color=TEXT_SECONDARY, wrap=True, va="bottom")
     if notes:
         fig.text(0.01, (0.45 + note_h) / height, "\n".join(notes), fontsize=7.6, color=TEXT_PRIMARY, va="top",
                  linespacing=1.45)
-    fig.subplots_adjust(left=0.08, right=0.89, top=1 - 0.5 / height, bottom=(0.95 + note_h) / height)
+    fig.subplots_adjust(left=0.03, right=0.9, top=1 - 0.5 / height, bottom=(0.95 + note_h) / height)
     return to_png(fig)
