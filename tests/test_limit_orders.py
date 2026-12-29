@@ -58,6 +58,24 @@ def test_estrategia_emite_orden_limitada_en_el_borde_del_ob():
     assert st.evaluate(df, "EUR_USD") is None                  # el mismo OB no se avisa dos veces
 
 
+def test_ob_ya_avisado_antes_del_redeploy_no_se_repite():
+    from strategies.order_block import OrderBlockPracticeStrategy
+
+    df, ob_i = _uptrend_with_ob()
+    first = OrderBlockPracticeStrategy(["EUR_USD"]).evaluate(df, "EUR_USD")
+    vela = first.metadata["ob"]["vela"]                         # lo que queda guardado en signals.metadata
+    st = OrderBlockPracticeStrategy(["EUR_USD"])                # el proceso nuevo tras el redeploy
+    assert st.remember([("EUR_USD", vela), ("GBP_USD", "no es fecha")]) == 1  # lo ilegible se ignora
+    assert st.evaluate(df, "EUR_USD") is None
+    # Otro par con la misma hora no queda bloqueado; una hora sin zona se toma como UTC
+    st2 = OrderBlockPracticeStrategy(["EUR_USD"])
+    st2.remember([("USD_JPY", vela), ("EUR_USD", df.index[ob_i].tz_localize(None).isoformat())])
+    assert st2.evaluate(df, "EUR_USD") is None
+    st3 = OrderBlockPracticeStrategy(["EUR_USD"])
+    st3.remember([("USD_JPY", vela)])
+    assert st3.evaluate(df, "EUR_USD") is not None
+
+
 def test_estrategia_venta_en_espejo_y_ob_viejo():
     from strategies.order_block import OrderBlockPracticeStrategy
 

@@ -257,7 +257,7 @@ def _trade_chart(t: Dict[str, Any], now: datetime, fetch: Optional[Callable]) ->
 
 def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = None,
                       load: Callable = load_order, fetch: Optional[Callable] = None, telegram=None,
-                      load_ctx: Optional[Callable] = None) -> bool:
+                      load_ctx: Optional[Callable] = None, channel=None) -> bool:
     """
     Operación cerrada con gráfico por correo y, si se pasa `telegram`, también
     por Telegram (el mismo gráfico y la misma explicación). El gráfico se arma
@@ -292,8 +292,11 @@ def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = No
             except Exception:
                 log.exception("No se pudo enviar el aviso en texto de la operación")
         return False
-    # Telegram primero (el correo puede tardar si hay que reintentarlo), como respuesta a la señal
-    if want_tg:
+    # Telegram primero (el correo puede tardar si hay que reintentarlo), como respuesta a la señal; después
+    # el canal de compañeros (channel.py), con su propio enlace a la señal publicada allí
+    for telegram in [telegram if want_tg else None, channel if settings.enable_telegram_trades else None]:
+        if telegram is None:
+            continue
         try:
             from msg_links import order_signal_key, recall
 

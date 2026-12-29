@@ -40,7 +40,26 @@ class OrderBlockPracticeStrategy(BaseStrategy):
     def __init__(self, pairs, params: Optional[Dict[str, Any]] = None):
         super().__init__(OB_PRACTICE_STRATEGY, {**DEFAULTS, **(params or {})})
         self.pairs = set(pairs)
-        self.sent: Set[Tuple[str, Any]] = set()  # OB ya avisados (par, vela del OB)
+        self.sent: Set[Tuple[str, Any]] = set()  # OB ya avisados (par, vela del OB en UTC)
+
+    @staticmethod
+    def _key(pair: str, when: Any) -> Tuple[str, Any]:
+        t = pd.Timestamp(when)
+        return pair, (t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC"))
+
+    def remember(self, rows) -> int:
+        """
+        OB ya avisados antes de arrancar [(par, vela del OB)], leídos de la tabla signals. Sin esto, cada
+        redeploy repetía las señales de los OB aún vigentes (el 2026-12-29 se repitieron EUR_USD y USD_JPY;
+        el gestor las rechazaba por "posición activa" y ensuciaban el seguimiento en sombra).
+        """
+        before = len(self.sent)
+        for pair, vela in rows:
+            try:
+                self.sent.add(self._key(pair, vela))
+            except Exception:
+                continue
+        return len(self.sent) - before
 
     @property
     def min_candles_required(self) -> int:
@@ -66,7 +85,7 @@ class OrderBlockPracticeStrategy(BaseStrategy):
         cands = [ob for ob in order_blocks(df) if not ob["tocado"] and ob["idx"] >= n - max_age]
         if tf4 is not None:
             cands = [ob for ob in cands if ob["dir"] == tf4]
-        cands = [ob for ob in cands if (pair, ob["time"]) not in self.sent]
+        cands = [ob for ob in cands if self._key(pair, ob["time"]) not in self.sent]
         # Con el fin de semana en medio, un OB de menos de 48 velas puede tener ya más de 48 horas
         cands = [ob for ob in cands if ob["time"] + bars * max_age > df.index[-1] + bars]
         self.last_state = {"tendencia_h4": tf4, "ob_candidatos": len(cands)}
@@ -85,7 +104,7 @@ class OrderBlockPracticeStrategy(BaseStrategy):
         ts = df.index[-1].to_pydatetime() if hasattr(df.index[-1], "to_pydatetime") else datetime.now(timezone.utc)
         expires = (ob["time"] + bars * max_age).to_pydatetime() if hasattr(ob["time"], "to_pydatetime") \
             else ts + timedelta(hours=max_age)
-        self.sent.add((pair, ob["time"]))
+        self.sent.add(self._key(pair, ob["time"]))
         impulse = int(ob["fin"] - ob["idx"])
         gap = impulse_gap(df["high"].iloc[ob["idx"]:], df["low"].iloc[ob["idx"]:], bull, impulse)
         return Signal(

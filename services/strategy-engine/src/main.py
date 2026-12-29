@@ -27,6 +27,7 @@ from shared.models import Candle
 from strategies.base_strategy import BaseStrategy
 from strategies.ma_crossover import MACrossoverStrategy
 from strategies.mean_reversion import MeanReversionStrategy
+from shared.models import OB_PRACTICE_STRATEGY
 from strategies.order_block import OrderBlockPracticeStrategy
 from strategies.setups import SETUP_NAMES, SetupStrategy
 from signal_publisher import SignalPublisher
@@ -138,6 +139,23 @@ def build_ob_practice(cfg: dict) -> Optional[BaseStrategy]:
     return OrderBlockPracticeStrategy(activos, cfg.get("practica_ob") or {})
 
 
+def load_sent_obs(days: int = 10) -> List[tuple]:
+    """(par, vela del OB) de las señales de práctica OB de los últimos `days` días (la BD sobrevive al redeploy)."""
+    try:
+        conn = psycopg2.connect(settings.postgres_dsn, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pair, metadata->'ob'->>'vela' FROM signals WHERE strategy_name = %s "
+                            "AND timestamp > now() - %s * interval '1 day' AND metadata->'ob'->>'vela' IS NOT NULL",
+                            (OB_PRACTICE_STRATEGY, days))
+                return list(cur.fetchall())
+        finally:
+            conn.close()
+    except Exception as e:
+        log.warning(f"Práctica OB: no se pudieron leer los OB ya avisados ({e}); podría repetir alguna señal")
+        return []
+
+
 def main():
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGTERM, _handle_shutdown)
@@ -147,6 +165,8 @@ def main():
     strategies = build_strategies(settings.active_strategies)
     ob = build_ob_practice(load_trading_config())  # además de ACTIVE_STRATEGIES (práctica, solo DRY_RUN)
     if ob is not None:
+        n = ob.remember(load_sent_obs())
+        log.info(f"Práctica OB: {n} order blocks ya avisados antes del arranque (no se repiten)")
         strategies.append(ob)
     history_needed = max(s.lookback_window for s in strategies)
 

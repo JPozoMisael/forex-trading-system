@@ -25,6 +25,7 @@ from daily_report import due_slot, send_daily_report
 from trade_report import send_trade_report
 import live_alerts
 from msg_links import reply_for_event
+from channel import Fanout, build_channel, send_event
 from signal_chart import send_signal_report
 from weekly_balance import maybe_send_weekly_balance
 from retrain_job import maybe_start_retrain_exam
@@ -232,8 +233,10 @@ def main():
     health_thread = threading.Thread(target=_health_monitor_loop,
                                      args=(checker, notifier, email_notifier, EventBus()), daemon=True)
     health_thread.start()
+    # Canal de compañeros (TELEGRAM_CHANNEL_ID): señales sin datos personales, su resultado y alarmas
+    channel_tg = build_channel(bus)
     # Alarmas en tiempo real (mercado y noticias): hilo propio con su conexión y su notificador
-    live_alerts.start(EventBus(), TelegramNotifier(), should_stop=lambda: not running)
+    live_alerts.start(EventBus(), Fanout(TelegramNotifier(), build_channel(announce=False)), should_stop=lambda: not running)
 
     channels = [
         settings.channel_signals_new,
@@ -267,7 +270,7 @@ def main():
             if channel in (settings.channel_orders_closed, settings.channel_signals_new):
                 send = send_trade_report if channel == settings.channel_orders_closed else send_signal_report
                 try:
-                    send(email_notifier, data, telegram=notifier)
+                    send(email_notifier, data, telegram=notifier, channel=channel_tg)
                 except Exception as ev_err:
                     log.error(f"Error despachando alerta con gráfico para canal '{channel}': {ev_err}")
                 continue
@@ -283,6 +286,9 @@ def main():
                     getattr(target, method)(data)
                 except Exception as ev_err:
                     log.error(f"Error despachando alerta {label} para canal '{channel}': {ev_err}")
+            if channel_tg is not None:  # aviso corto en el canal, como respuesta a la señal publicada allí
+                kind = "executed" if channel == settings.channel_orders_executed else "risk"
+                send_event(channel_tg, kind, data, reply_for_event(channel, data, channel_tg.links))
 
     finally:
         checker.close()

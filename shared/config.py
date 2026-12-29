@@ -108,6 +108,9 @@ class Settings:
     # Alertas Telegram
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
+    # Canal para compañeros (monitoring/channel.py): señales sin datos personales, su resultado y alarmas.
+    # Vacío = solo el chat privado. El bot tiene que ser administrador del canal con permiso para publicar.
+    telegram_channel_id: str = os.getenv("TELEGRAM_CHANNEL_ID", "")
     enable_telegram_signals: bool = _get_bool("ENABLE_TELEGRAM_SIGNALS", "true")
     enable_telegram_orders: bool = _get_bool("ENABLE_TELEGRAM_ORDERS", "true")
     enable_telegram_trades: bool = _get_bool("ENABLE_TELEGRAM_TRADES", "true")

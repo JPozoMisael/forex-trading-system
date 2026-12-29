@@ -457,17 +457,26 @@ def plot_guide() -> bytes:
 DETAIL_MARK = "━━━━━━━━ DETALLE ━━━━━━━━"  # separa la tarjeta corta del detalle (Telegram los manda aparte)
 
 
-def card_lines(sig, ba, smc_an, candles, marks) -> List[str]:
-    """Tarjeta corta (signal_card.py) con la cuenta recomendada y el lote del usuario si tiene saldo configurado."""
+def card_lines(sig, ba, smc_an, candles, marks, public: bool = False) -> List[str]:
+    """
+    Tarjeta corta (signal_card.py) con la cuenta recomendada y el lote del usuario si tiene saldo configurado.
+    `public`: para el canal de compañeros (channel.py): sin lote ni saldo, sin mencionar el correo y con el aviso
+    de práctica.
+    """
     from email_alerts import account_advice
     from shared.fx import lot_for_risk
     from signal_card import DETAIL_HINT, signal_card
 
     lot = None
     entry, sl = sig.get("entry_price"), sig.get("stop_loss")
-    if settings.my_balance_usd > 0 and all(isinstance(v, (int, float)) for v in (entry, sl)):
+    if not public and settings.my_balance_usd > 0 and all(isinstance(v, (int, float)) for v in (entry, sl)):
         lot = lot_for_risk(sig.get("pair", ""), settings.my_balance_usd, settings.my_risk_pct, float(entry), float(sl))
-    return signal_card(sig, ba, smc_an, candles, marks, account_advice(sig)[0], lot) + ["", DETAIL_HINT]
+    lines = signal_card(sig, ba, smc_an, candles, marks, account_advice(sig)[0], lot)
+    if public:
+        from channel import DISCLAIMER
+
+        return lines + ["", DISCLAIMER]
+    return lines + ["", DETAIL_HINT]
 
 
 def split_card(text: str) -> Tuple[str, Optional[str]]:
@@ -580,7 +589,8 @@ que sí pesó está en "POR QUÉ".</p>
 
 
 def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = None,
-                       fetch: Optional[Callable] = None, telegram=None, quote: Optional[Callable] = None) -> bool:
+                       fetch: Optional[Callable] = None, telegram=None, quote: Optional[Callable] = None,
+                       channel=None) -> bool:
     """
     Señal con gráfico por correo y, si se pasa `telegram`, también por Telegram
     (el gráfico de la señal con la misma explicación; la guía de velas solo va
@@ -591,6 +601,7 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
     """
     want_email = email is not None and settings.enable_email_signals
     want_tg = telegram is not None and settings.enable_telegram_signals
+    want_ch = channel is not None and settings.enable_telegram_signals
     if not (want_email or want_tg):
         return False
     now = now or datetime.now(timezone.utc)
@@ -681,6 +692,8 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
                     telegram.send_message(short, markdown=False, reply_to=card_id)
         except Exception:
             log.exception("No se pudo enviar la señal por Telegram")
+    if want_ch:
+        publish_to_channel(channel, sig, images, candles, smc_an, marks, live, fib)
     sent = False
     if want_email:
         try:
@@ -688,3 +701,29 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
         except Exception:
             log.exception("No se pudo enviar el correo de la señal")
     return sent
+
+
+def publish_to_channel(channel, sig, images, candles, smc_an, marks, live, fib) -> None:
+    """La señal en el canal de compañeros: tarjeta sin datos personales, archivo 4K y contexto. Nunca lanza."""
+    from bidask import mt5_levels
+    from msg_links import remember, signal_key
+    from signal_card import context_lines
+
+    try:
+        ba = mt5_levels(sig, live)
+        card = "\n".join(card_lines(sig, ba, smc_an, candles, marks, public=True))
+        if "senal" in images:
+            channel.send_photo(images["senal"], card)
+        else:
+            channel.send_message(card, markdown=False)
+        card_id = getattr(channel, "last_message_id", None)
+        remember(getattr(channel, "links", None),
+                 signal_key(sig.get("pair"), sig.get("strategy_name"), sig.get("timestamp")), card_id)
+        if "senal" in images:
+            send_hd(channel, images["senal"], f"{sig.get('pair', 'senal')}_senal_4k.png", card_id)
+        ctx = context_lines(sig, smc_an, ba, fib)
+        ctx = [x for x in ctx if not x.startswith("📧")]  # los compañeros no reciben el correo
+        if len(ctx) > 1:
+            channel.send_message("\n".join(ctx), markdown=False, reply_to=card_id)
+    except Exception:
+        log.exception("No se pudo publicar la señal en el canal")
