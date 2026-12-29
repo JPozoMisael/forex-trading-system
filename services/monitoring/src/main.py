@@ -23,6 +23,7 @@ from email_alerts import EmailNotifier
 from health_check import HealthChecker, failure_message
 from daily_report import due_slot, send_daily_report
 from trade_report import send_trade_report
+import live_alerts
 from msg_links import reply_for_event
 from signal_chart import send_signal_report
 from weekly_balance import maybe_send_weekly_balance
@@ -231,6 +232,8 @@ def main():
     health_thread = threading.Thread(target=_health_monitor_loop,
                                      args=(checker, notifier, email_notifier, EventBus()), daemon=True)
     health_thread.start()
+    # Alarmas en tiempo real (mercado y noticias): hilo propio con su conexión y su notificador
+    live_alerts.start(EventBus(), TelegramNotifier(), should_stop=lambda: not running)
 
     channels = [
         settings.channel_signals_new,

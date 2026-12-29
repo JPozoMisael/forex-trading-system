@@ -174,6 +174,16 @@ class Settings:
         "https://www.cnbc.com/id/100727362/device/rss/rss.html",
     ])).split(",") if u.strip()])
 
+    # Alarmas en tiempo real (monitoring/live_alerts.py): solo avisan y marcan las señales; no operan.
+    # Alarma de mercado: vela de 10 min anormal (≥ MARKET_ALARM_FACTOR veces lo normal) o spread disparado.
+    enable_market_alarm: bool = _get_bool("ENABLE_MARKET_ALARM", "true")
+    market_alarm_interval_min: int = int(os.getenv("MARKET_ALARM_INTERVAL_MIN", "5"))
+    market_alarm_factor: float = float(os.getenv("MARKET_ALARM_FACTOR", "4"))
+    # Vigía de noticias: Claude marca los titulares nuevos de impacto alto (necesita ANTHROPIC_API_KEY)
+    enable_news_alerts: bool = _get_bool("ENABLE_NEWS_ALERTS", "true")
+    news_alert_interval_min: int = int(os.getenv("NEWS_ALERT_INTERVAL_MIN", "20"))
+    news_alert_model: str = os.getenv("NEWS_ALERT_MODEL", os.getenv("NEWS_MODEL", "claude-opus-5-5"))
+
     # Streams de Redis (persistentes: un servicio caído no pierde mensajes)
     channel_market_candle: str = "market:candle"          # Nueva vela cerrada (sufijo :PAR)
     channel_signals_new: str = "signals:new"              # Señal de estrategia

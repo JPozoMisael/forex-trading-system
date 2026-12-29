@@ -459,7 +459,8 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
                        smc_an: Optional[Dict[str, Any]] = None,
                        smc_lines: Optional[List[str]] = None,
                        live_spread: Optional[float] = None,
-                       fib: Optional[List[Tuple[str, Dict[str, Any]]]] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
+                       fib: Optional[List[Tuple[str, Dict[str, Any]]]] = None,
+                       marks: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
     """
     (asunto, html, texto, imágenes) del correo de señal. Sin velas: el texto de siempre sin gráfico.
     `frames`: velas de las temporalidades mayores (CONTEXT_TFS) para la línea de tendencias.
@@ -467,6 +468,7 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
     línea de tendencias y se dibuja en el gráfico.
     `live_spread`: spread del último minuto en pips, para el bloque Bid/Ask (bidask.py).
     `fib`: lecturas de Fibonacci (fib_signal.signal_readings); sin ellas se calculan aquí.
+    `marks`: alarmas de mercado o noticias vigentes (live_alerts.active_marks).
     """
     from bidask import bid_ask_lines, chart_marks, mt5_levels
     from email_alerts import signal_message
@@ -475,6 +477,10 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
     pair = sig.get("pair", "UNKNOWN")
     images: Dict[str, bytes] = {}
     extra: List[str] = []
+    if marks:
+        from live_alerts import mark_lines
+
+        extra += mark_lines(marks)  # arriba: es lo primero que hay que ver
     ba = None
     try:
         ba = mt5_levels(sig, live_spread)
@@ -571,6 +577,16 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
                 smc_an["flags"].update(fib_flags(fib))  # se guarda con el análisis para medir en febrero
         except Exception:
             log.exception("No se pudo leer el Fibonacci de la señal")
+        # Alarmas en tiempo real vigentes para este instrumento (live_alerts.py): se avisan y se guardan
+        marks = {}
+        try:
+            from live_alerts import active_marks, mark_flags
+
+            marks = active_marks(getattr(telegram, "links", None), sig["pair"])
+            if smc_an is not None:
+                smc_an["flags"].update(mark_flags(marks))
+        except Exception:
+            log.exception("No se pudieron leer las alarmas activas de la señal")
         smc_lines = None
         if smc_an is not None:
             from smc import analysis_lines, save_context
@@ -582,7 +598,7 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
         from bidask import live_spread_pips
 
         live = live_spread_pips(sig["pair"], quote) if (quote or fetch is None) else None
-        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines, live, fib)
+        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines, live, fib, marks)
     except Exception:
         log.exception("No se pudo armar el aviso de la señal; se envía el aviso en texto")
         for target in ([email] if want_email else []) + ([telegram] if want_tg else []):
