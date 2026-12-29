@@ -299,13 +299,19 @@ def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = No
 
             reply = recall(getattr(telegram, "links", None), order_signal_key(order))
             kw = {"reply_to": reply} if reply else {}
+            from signal_chart import send_hd
+
             if "operacion" in images:
                 telegram.send_photo(images["operacion"], text, **kw)
+                send_hd(telegram, images["operacion"], f"{t['pair']}_operacion_4k.png",
+                        getattr(telegram, "last_message_id", None))
             else:
                 telegram.send_message(text, markdown=False, **kw)
             if "temporalidades" in images:
                 telegram.send_photo(images["temporalidades"],
                                     f"{display_name(t['pair'])} · la operación en diario, 4 horas, 1 hora y 15 minutos")
+                send_hd(telegram, images["temporalidades"], f"{t['pair']}_temporalidades_4k.png",
+                        getattr(telegram, "last_message_id", None))
         except Exception:
             log.exception("No se pudo enviar la operación por Telegram")
     sent = False

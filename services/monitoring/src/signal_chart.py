@@ -478,6 +478,20 @@ def split_card(text: str) -> Tuple[str, Optional[str]]:
     return card.strip(), "📚 DETALLE\n" + detail.strip()
 
 
+HD_CAPTION = "🔍 Gráfico en 4K sin compresión: ábrelo para hacer zoom (la foto de arriba Telegram la comprime)."
+
+
+def send_hd(telegram, png: bytes, filename: str, reply_to: Optional[int]) -> None:
+    """El gráfico como ARCHIVO (sin la compresión de las fotos de Telegram). Si falla, se sigue."""
+    send_doc = getattr(telegram, "send_document", None)
+    if not send_doc:
+        return
+    try:
+        send_doc(png, filename, HD_CAPTION, reply_to=reply_to)
+    except Exception:
+        log.exception("No se pudo enviar el gráfico en 4K por Telegram")
+
+
 def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: str,
                        frames: Optional[Dict[str, pd.DataFrame]] = None,
                        smc_an: Optional[Dict[str, Any]] = None,
@@ -644,6 +658,8 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
             else:
                 telegram.send_message(card, markdown=False)
             card_id = getattr(telegram, "last_message_id", None)
+            if "senal" in images:
+                send_hd(telegram, images["senal"], f"{sig.get('pair', 'senal')}_senal_4k.png", card_id)
             from msg_links import remember, signal_key
 
             remember(getattr(telegram, "links", None), signal_key(sig.get("pair"), sig.get("strategy_name"),

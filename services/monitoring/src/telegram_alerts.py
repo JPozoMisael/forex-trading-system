@@ -142,6 +142,27 @@ class TelegramNotifier:
         self.last_message_id = photo_id
         return ok
 
+    def send_document(self, data: bytes, filename: str, caption: str = "", reply_to: Optional[int] = None) -> bool:
+        """Archivo sin compresión (el PNG 4K del gráfico, para hacer zoom). `last_message_id` queda con su id."""
+        self.last_message_id = None
+        if not self.is_configured:
+            log.info(f"\n[TELEGRAM SIMULADO: archivo {filename} de {len(data)} bytes] {caption}\n" + "-" * 40)
+            return True
+        try:
+            payload = {"chat_id": self.chat_id, "caption": caption[:CAPTION_MAX]}
+            if reply_to:
+                payload["reply_parameters"] = self._reply_params(reply_to)
+            res = requests.post(f"https://api.telegram.org/bot{self.bot_token}/sendDocument", data=payload,
+                                files={"document": (filename, data, "image/png")}, timeout=60)
+        except Exception as e:
+            log.error(f"Excepción al enviar el archivo a Telegram: {e}")
+            return False
+        if res.status_code != 200:
+            log.error(f"Error enviando el archivo a Telegram (HTTP {res.status_code}): {res.text}")
+            return False
+        self._remember_id(res)
+        return True
+
     def send_album(self, photos: List[Tuple[str, bytes]]) -> bool:
         """
         Varios gráficos como álbum, cada uno con su pie corto: [(pie, png), ...].

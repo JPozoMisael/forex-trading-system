@@ -53,3 +53,30 @@ def test_split_card_and_long_messages():
     assert all(len(p) <= 1000 for p in parts) and len(parts) > 10
     assert "\n".join(parts).count("línea") == 200
     assert split_message("a" * 2500, 1000) == ["a" * 1000, "a" * 1000, "a" * 500]
+
+
+def test_hd_chart_goes_as_document_and_never_breaks():
+    from signal_chart import HD_CAPTION, send_hd
+
+    class Tg:
+        sent = []
+
+        def send_document(self, data, filename, caption, reply_to=None):
+            self.sent.append((filename, caption, reply_to, len(data)))
+
+    tg = Tg()
+    send_hd(tg, b"png", "USD_JPY_senal_4k.png", 7)
+    assert tg.sent == [("USD_JPY_senal_4k.png", HD_CAPTION, 7, 3)]
+    send_hd(object(), b"png", "x.png", None)  # sin send_document: no hace nada
+
+    class Broken:
+        def send_document(self, *a, **k):
+            raise RuntimeError("caído")
+
+    send_hd(Broken(), b"png", "x.png", None)  # un fallo no corta el resto del aviso
+
+
+def test_charts_are_4k():
+    import charts
+
+    assert 11 * charts.DPI >= 3840
