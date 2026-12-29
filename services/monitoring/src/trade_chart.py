@@ -244,7 +244,9 @@ def decorate_trade(ax, df: pd.DataFrame, t: Dict[str, Any], path: Optional[Dict[
     if an:
         from smc import nearby_obs
 
-        for ob in nearby_obs(an, entry)[:4]:
+        from smc import OB_DRAW_PER_SIDE
+
+        for ob in nearby_obs(an, entry, OB_DRAW_PER_SIDE):
             top, bottom = min(ob["top"], hi), max(ob["bottom"], lo)
             if top <= bottom:
                 continue

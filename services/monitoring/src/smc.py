@@ -34,7 +34,8 @@ from shared.smc_core import (  # noqa: F401  (se re-exportan: los usan signal_ch
 TF_ORDER = ("D", "H4", "H1", "M15")
 TF_NAMES = {"D": "Diario", "H4": "4 horas", "H1": "1 hora", "M15": "15 min"}
 TF_SHORT = {"D": "diario", "H4": "4 h", "H1": "1 h", "M15": "15 min"}
-OB_PER_SIDE = 3     # order blocks que se listan y dibujan a cada lado del precio
+OB_PER_SIDE = 3     # order blocks que se listan a cada lado del precio
+OB_DRAW_PER_SIDE = 2  # los que se dibujan a cada lado (más los que contienen la entrada): más tapan el gráfico
 TF_DE = {"D": "del diario", "H4": "de 4 horas", "H1": "de 1 hora", "M15": "de 15 min"}
 
 
@@ -115,15 +116,15 @@ def analyze(frames: Dict[str, pd.DataFrame], price: float, buy: bool) -> Dict[st
             "ob_favor": ob_favor, "flags": flags, "buy": buy, "precio": price}
 
 
-def nearby_obs(an: Dict[str, Any], price: float) -> List[Dict[str, Any]]:
+def nearby_obs(an: Dict[str, Any], price: float, per_side: int = OB_PER_SIDE) -> List[Dict[str, Any]]:
     """
     Los OB vigentes de todas las temporalidades más cercanos al precio: los que lo contienen
     y hasta OB_PER_SIDE por encima y por debajo, de mayor a menor precio. Cada uno con su "tf".
     """
     obs = [{**ob, "tf": g} for g, t in an["tfs"].items() for ob in t["obs"]]
     inside = [ob for ob in obs if ob_distance(ob, price) == 0]
-    above = sorted((ob for ob in obs if ob["bottom"] > price), key=lambda ob: ob["bottom"])[:OB_PER_SIDE]
-    below = sorted((ob for ob in obs if ob["top"] < price), key=lambda ob: -ob["top"])[:OB_PER_SIDE]
+    above = sorted((ob for ob in obs if ob["bottom"] > price), key=lambda ob: ob["bottom"])[:per_side]
+    below = sorted((ob for ob in obs if ob["top"] < price), key=lambda ob: -ob["top"])[:per_side]
     return sorted(inside + above + below, key=lambda ob: -(ob["top"] + ob["bottom"]))
 
 

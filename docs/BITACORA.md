@@ -20,7 +20,8 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
   - **Rechazo más claro**: "❌ NO SE ABRIÓ · <par> (<estrategia>) · Motivo… no se opera y no te llegará su cierre" (antes "ALERTA DE GESTIÓN DE RIESGO · Señal Bloqueada"; ya existía, pero no se entendía).
   - **Reintentos de correo**: 2 reintentos (15 s y 45 s) en todos los correos; Telegram sale primero para no esperar al correo.
   - **Order blocks más visibles** en el gráfico de señal y en el de operación cerrada: relleno más fuerte, borde grueso y el rango de precios en la etiqueta.
-- 342 tests pasan.
+- Tras el redeploy, la primera señal (compra limitada USD_JPY, práctica OB) llegó con 🟣, franja morada y OB visibles. Cuatro arreglos pedidos por el usuario: (1) se **dibujan** solo los OB que contienen la entrada y 2 por lado (`OB_DRAW_PER_SIDE`; el texto sigue listando 3 por lado); (2) fechas del eje: tras fin de semana o feriado dos días pegados ya no se enciman (se deja el más reciente); (3) el precio de la orden limitada con los decimales del instrumento (162.282, no 162.2825); (4) las distancias del bloque GRÁFICO se miden desde la **entrada** (igual que el análisis) y en órdenes limitadas una línea "📏" dice que se mide desde la entrada y a cuánto está el precio actual.
+- 346 tests pasan.
 - **Siguiente paso:** commit + push y redeploy; ver en la próxima señal el círculo de color, la franja y los OB, y que la orden abierta/cerrada llegue como respuesta a la señal. Esperar el cierre de las dos ventas de oro para ver el gráfico detallado.
 
 ## 2026-12-27/28 (log más limpio, gráfico detallado de operaciones) · DESKTOP-QQ3KOCN

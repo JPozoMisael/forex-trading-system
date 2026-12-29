@@ -112,3 +112,60 @@ def test_without_candles_sends_text_only():
     m = Mail()
     assert send_signal_report(m, _sig(_candles()), fetch=lambda *a: pd.DataFrame())
     assert "senal" not in m.sent[1] and "POR QUÉ" not in m.sent[0]
+
+
+# --- Arreglos del 2026-12-29: OB dibujados, fechas, decimales y referencia de distancias ---
+
+def test_dias_pegados_tras_fin_de_semana_no_se_encima():
+    import matplotlib.pyplot as plt
+    import pandas as pd
+
+    from charts import time_ticks
+
+    a = pd.date_range("2026-12-24 05:00", periods=30, freq="h", tz="UTC")       # jue y vie
+    b = pd.date_range("2026-12-27 22:00", periods=42, freq="h", tz="UTC")       # dom noche y lun
+    idx = a.append(b)
+    fig, ax = plt.subplots()
+    time_ticks(ax, idx, "H1")
+    ticks = list(ax.get_xticks())
+    assert all(t2 - t1 >= max(3, len(idx) // 15) for t1, t2 in zip(ticks, ticks[1:]))
+    plt.close(fig)
+
+
+def test_distancias_desde_la_entrada_en_orden_limitada():
+    import pandas as pd
+
+    from signal_chart import level_lines, reference_lines
+
+    sig = {"pair": "USD_JPY", "direction": "buy", "order_type": "limit", "entry_price": 162.2825,
+           "take_profit": 162.470, "stop_loss": 162.189}
+    candles = pd.DataFrame({"close": [162.641]})
+    ref = reference_lines(sig, candles)
+    assert "ENTRADA de la orden limitada (162.282)" in ref[1] and "35.8 pips arriba de la entrada" in ref[1]
+    assert reference_lines({**sig, "order_type": "market"}, candles) == []
+    lv = {"cierre": 162.641, "techo_24h": 162.911, "piso_24h": 162.216, "resistencias": [],
+          "soportes": [{"precio": 162.529, "toques": 2}]}
+    lines = level_lines("USD_JPY", sig, lv)
+    # Medido desde la entrada (162.2825): el soporte de 162.529 queda ARRIBA, no abajo como desde 162.641
+    assert lines[2].startswith("Soporte: 162.529 (2 toque(s), 24.") and lines[2].endswith("pips arriba)")
+    assert lines[1] == "Piso de 24 h: 162.216 (6.7 pips abajo)" or lines[1] == "Piso de 24 h: 162.216 (6.6 pips abajo)"
+
+
+def test_orden_limitada_con_decimales_del_instrumento():
+    from email_alerts import ob_practice_lines
+
+    sig = {"pair": "USD_JPY", "direction": "buy", "entry_price": 162.2825,
+           "metadata": {"ob": {"dir": "alcista", "bottom": 162.2, "top": 162.2825,
+                               "vela": "2026-12-28T04:00:00+00:00", "fvg": True}, "rr": 2}}
+    text = "\n".join(ob_practice_lines(sig))
+    assert "(162.282)" in text and "162.2825" not in text
+
+
+def test_se_dibujan_como_mucho_dos_ob_por_lado():
+    from smc import OB_DRAW_PER_SIDE, nearby_obs
+
+    obs = [{"dir": "alcista", "top": p + 0.01, "bottom": p, "time": None, "tocado": False} for p in (1, 2, 3, 5, 6, 7)]
+    an = {"tfs": {"H1": {"obs": obs}}}
+    got = nearby_obs(an, 4.0, OB_DRAW_PER_SIDE)
+    assert [ob["bottom"] for ob in got] == [6, 5, 3, 2]
+    assert len(nearby_obs(an, 4.0)) == 6

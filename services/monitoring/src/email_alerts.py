@@ -304,7 +304,9 @@ def ob_practice_lines(sig: Dict[str, Any]) -> List[str]:
         lines.append("HUECO (FVG) en el impulso: " + {
             True: "sí, el precio salió con fuerza.", False: "no.",
         }.get(ob["fvg"], "aún no se sabe, falta que cierre la próxima vela.") + " Solo se mide; no decide la entrada.")
-    lines.append(f"ORDEN LIMITADA: entra solo si el precio vuelve al borde del OB ({sig.get('entry_price')}). "
+    entry = sig.get("entry_price")
+    entry_txt = f"{float(entry):.{d}f}" if isinstance(entry, (int, float)) else "-"
+    lines.append(f"ORDEN LIMITADA: entra solo si el precio vuelve al borde del OB ({entry_txt}). "
                  f"Stop al otro lado del OB y objetivo a {meta.get('rr', 2)} veces el riesgo.")
     if sig.get("expires_at"):
         lines.append(f"Vence el {fmt_local(sig['expires_at'])}: si el precio no llega antes, se cancela sin "

@@ -216,6 +216,15 @@ def time_ticks(ax, index: pd.DatetimeIndex, gran: str, max_ticks: int = 7):
         labels = [f"{local[i]:%m/%Y}" for i in ticks]
     else:
         days = [i for i in range(1, len(local)) if local[i].date() != local[i - 1].date()]
+        # Tras un fin de semana o feriado dos días quedan a pocas velas: se deja solo el más reciente
+        min_gap = max(3, len(local) // 15)
+        kept: List[int] = []
+        for i in days:
+            if kept and i - kept[-1] < min_gap:
+                kept[-1] = i
+            else:
+                kept.append(i)
+        days = kept
         if 2 <= len(days) <= max_ticks:
             ticks = days
             labels = [f"{_DIAS[local[i].weekday()]} {local[i].day}" for i in ticks]

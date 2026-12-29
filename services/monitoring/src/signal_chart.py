@@ -111,22 +111,46 @@ def candle_anatomy(row: pd.Series, a: float) -> Dict[str, Any]:
             "notas": notes or ["vela normal, sin una señal clara de rechazo"]}
 
 
-def level_lines(pair: str, sig: Dict[str, Any], lv: Dict[str, Any]) -> List[str]:
-    """Los niveles en palabras, con la distancia al precio y si se cruzan en el camino al objetivo."""
+def reference_lines(sig: Dict[str, Any], candles: Optional[pd.DataFrame]) -> List[str]:
+    """
+    De dónde se miden las distancias. En una orden limitada la entrada espera lejos del precio actual:
+    se dice explícitamente para que "el precio está dentro" o "35 pips abajo" no se lean desde otro punto.
+    """
+    entry, pair = sig.get("entry_price"), sig.get("pair", "")
+    if candles is None or candles.empty or not isinstance(entry, (int, float)):
+        return []
+    close = float(candles["close"].iloc[-1])
     dg = digits(pair)
-    close = lv["cierre"]
-    lines = [f"Techo de 24 h: {lv['techo_24h']:.{dg}f} ({move_text(pair, lv['techo_24h'] - close)} arriba)",
-             f"Piso de 24 h: {lv['piso_24h']:.{dg}f} ({move_text(pair, close - lv['piso_24h'])} abajo)"]
+    if str(sig.get("order_type") or "market").lower() != "limit" or abs(close - entry) < 1e-12:
+        return []  # orden a mercado: la entrada es el precio actual, no hace falta aclararlo
+    return ["", f"📏 Distancias medidas desde la ENTRADA de la orden limitada ({entry:.{dg}f}), no desde el precio "
+                f"actual ({close:.{dg}f}, {move_text(pair, abs(close - entry))} "
+                f"{'arriba' if close > entry else 'abajo'} de la entrada)."]
+
+
+def level_lines(pair: str, sig: Dict[str, Any], lv: Dict[str, Any]) -> List[str]:
+    """
+    Los niveles en palabras, con la distancia a la ENTRADA (la misma referencia que el análisis por
+    temporalidad; en una orden limitada la entrada puede estar lejos del precio actual) y si se cruzan
+    en el camino al objetivo.
+    """
+    dg = digits(pair)
+    entry = sig.get("entry_price")
+    ref = float(entry) if isinstance(entry, (int, float)) else lv["cierre"]
+
+    def dist(p):
+        return f"{move_text(pair, abs(p - ref))} {'arriba' if p > ref else 'abajo'}"
+
+    lines = [f"Techo de 24 h: {lv['techo_24h']:.{dg}f} ({dist(lv['techo_24h'])})",
+             f"Piso de 24 h: {lv['piso_24h']:.{dg}f} ({dist(lv['piso_24h'])})"]
     for z in lv["resistencias"]:
-        lines.append(f"Resistencia: {z['precio']:.{dg}f} ({z['toques']} toque(s), "
-                     f"{move_text(pair, z['precio'] - close)} arriba)")
+        lines.append(f"Resistencia: {z['precio']:.{dg}f} ({z['toques']} toque(s), {dist(z['precio'])})")
     for z in lv["soportes"]:
-        lines.append(f"Soporte: {z['precio']:.{dg}f} ({z['toques']} toque(s), "
-                     f"{move_text(pair, close - z['precio'])} abajo)")
+        lines.append(f"Soporte: {z['precio']:.{dg}f} ({z['toques']} toque(s), {dist(z['precio'])})")
     tp, buy = sig.get("take_profit"), str(sig.get("direction", "")).lower() == "buy"
     if isinstance(tp, (int, float)):
         blocking = [z for z in (lv["resistencias"] if buy else lv["soportes"])
-                    if (close < z["precio"] < tp if buy else tp < z["precio"] < close)]
+                    if (ref < z["precio"] < tp if buy else tp < z["precio"] < ref)]
         if blocking:
             z = blocking[0]
             lines.append(f"Ojo: antes del objetivo hay {'una resistencia' if buy else 'un soporte'} en "
@@ -191,10 +215,10 @@ def draw_smc(ax, an: Dict[str, Any], index: pd.DatetimeIndex, entry: float, lo: 
     formó) que caen entre los precios `lo` y `hi`, y la liquidez pendiente más cercana (líneas).
     Devuelve cuántos order blocks dibujó.
     """
-    from smc import TF_SHORT, nearby_obs
+    from smc import OB_DRAW_PER_SIDE, TF_SHORT, nearby_obs
 
     n = len(index)
-    obs = [ob for ob in nearby_obs(an, entry) if ob["top"] >= lo and ob["bottom"] <= hi]
+    obs = [ob for ob in nearby_obs(an, entry, OB_DRAW_PER_SIDE) if ob["top"] >= lo and ob["bottom"] <= hi]
     gap, last_y = (hi - lo) * 0.036, float("inf")
     for ob in obs:  # de arriba a abajo: las etiquetas se separan para que no se tapen
         color = UP if ob["dir"] == "alcista" else DOWN
@@ -432,6 +456,7 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
     pair = sig.get("pair", "UNKNOWN")
     images: Dict[str, bytes] = {}
     extra: List[str] = []
+    extra += reference_lines(sig, candles)
     if smc_lines:
         extra += smc_lines
     else:
