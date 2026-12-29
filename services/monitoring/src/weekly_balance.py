@@ -10,6 +10,7 @@ no cuentan):
   - R promedio por instrumento frente al de la prueba final del backtest;
   - hasta qué TP llegan las operaciones y cuánto rendiría cerrar en cada uno (shared/targets.py);
   - si la práctica OB rinde más cuando el impulso dejó un hueco (FVG);
+  - qué habría pasado con las señales rechazadas por el cupo (shadow.py);
   - el atraso de los datos de la semana (shared/data_lag.py).
 
 Todo en R (resultado / riesgo): +1.5 = llegó al objetivo, -1 = tocó el stop. Con
@@ -296,7 +297,8 @@ def load_gap_outcomes() -> List[Dict[str, Any]]:
 def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Dict[str, float]]] = None,
                   pairs: Optional[List[str]] = None, lags: Optional[Dict[str, List[Dict[str, Any]]]] = None,
                   tps: Optional[List[Dict[str, Any]]] = None,
-                  gaps: Optional[List[Dict[str, Any]]] = None) -> str:
+                  gaps: Optional[List[Dict[str, Any]]] = None,
+                  shadow: Optional[List[Dict[str, Any]]] = None) -> str:
     from charts import display_name
 
     df = prepare(rows)
@@ -325,6 +327,11 @@ def build_balance(rows: pd.DataFrame, now: datetime, refs: Optional[Dict[str, Di
         out += [""] + tp_balance_lines(tps)
     if gaps is not None:
         out += [""] + gap_lines(gaps)
+    if shadow is not None:
+        from shadow import shadow_lines
+
+        abiertas = {t: df[df["tipo"] == t]["r"].astype(float).tolist() for t in set(df["tipo"])}
+        out += [""] + shadow_lines(shadow, abiertas)
     if lags:
         out += [""] + lag_lines(lags, now)
     out += ["", "Cómo leerlo: si el R por operación se mantiene positivo mientras crecen las operaciones, el sistema "
@@ -378,13 +385,19 @@ def send_weekly_balance(email, telegram, now: Optional[datetime] = None, rows: O
     now = now or datetime.now(timezone.utc)
     tps = load_tp_outcomes() if rows is None else None
     gaps = load_gap_outcomes() if rows is None else None
+    if rows is None:
+        from shadow import load_shadow
+
+        shadow = load_shadow(now)
+    else:
+        shadow = None
     rows = load_closed() if rows is None else rows
     refs = backtest_refs()
     from shared.config import followed_pairs, load_trading_config
 
     pairs = followed_pairs(load_trading_config()) or None
     lags = load_lags(bus, pairs or settings.forex_pairs) if bus is not None else None
-    text = build_balance(rows, now, refs, pairs, lags, tps, gaps)
+    text = build_balance(rows, now, refs, pairs, lags, tps, gaps, shadow)
     for label, send in (("Telegram", lambda: telegram.send_message(text, markdown=False)),
                         ("correo", lambda: email.send_message("📊 Balance semanal de señales", text))):
         try:

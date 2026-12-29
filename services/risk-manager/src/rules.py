@@ -36,6 +36,21 @@ def _reject(reason: str, account: Optional[AccountSummary] = None) -> RiskAssess
     return RiskAssessment(approved=False, reason=reason, account_balance=account.balance if account else 0.0)
 
 
+def signal_levels(signal: Signal):
+    """(SL, TP) de la señal, o los de por defecto si la estrategia no los trae."""
+    entry, is_buy = signal.entry_price, signal.direction == SignalDirection.BUY
+    pip_size = get_pip_size(signal.pair)
+    sl = signal.stop_loss
+    if sl is None:
+        d = settings.default_stop_loss_pips * pip_size
+        sl = entry - d if is_buy else entry + d
+    tp = signal.take_profit
+    if tp is None:
+        d = settings.default_take_profit_pips * pip_size
+        tp = entry + d if is_buy else entry - d
+    return sl, tp
+
+
 def evaluate_signal(
     signal: Signal,
     account: Optional[AccountSummary],
@@ -98,14 +113,7 @@ def evaluate_signal(
     # 6. Stop Loss / Take Profit (por defecto si la estrategia no los trae) y lado correcto
     entry = signal.entry_price
     is_buy = signal.direction == SignalDirection.BUY
-    sl = signal.stop_loss
-    if sl is None:
-        d = settings.default_stop_loss_pips * pip_size
-        sl = entry - d if is_buy else entry + d
-    tp = signal.take_profit
-    if tp is None:
-        d = settings.default_take_profit_pips * pip_size
-        tp = entry + d if is_buy else entry - d
+    sl, tp = signal_levels(signal)
     if is_buy and not (sl < entry < tp):
         return _reject(f"SL/TP inconsistentes para BUY (SL={sl}, entrada={entry}, TP={tp})", account)
     if not is_buy and not (tp < entry < sl):
@@ -228,6 +236,27 @@ class RiskRulesEngine:
         except Exception:
             self._reset_connection()
             raise
+
+    def record_rejection(self, signal: Signal, reason: str) -> bool:
+        """
+        Guarda el rechazo en risk_events con la señal completa y su SL/TP, para seguir
+        "en sombra" qué habría pasado (monitoring/shadow.py). Es solo registro: si la BD
+        falla se avisa y el rechazo sigue igual.
+        """
+        try:
+            sl, tp = signal_levels(signal) if signal.entry_price else (None, None)
+            with self._get_connection().cursor() as cur:
+                cur.execute(
+                    "INSERT INTO risk_events (timestamp, type, pair, strategy_name, reason, metadata) "
+                    "VALUES (now(), 'signal_rejected', %s, %s, %s, %s)",
+                    (signal.pair, signal.strategy_name, reason,
+                     Json({"signal": signal.model_dump(mode="json"), "stop_loss": sl, "take_profit": tp})),
+                )
+            return True
+        except Exception as e:
+            self._reset_connection()
+            log.warning(f"No se pudo guardar el rechazo de {signal.pair} en risk_events: {e}")
+            return False
 
     def close(self):
         if self._conn and not self._conn.closed:

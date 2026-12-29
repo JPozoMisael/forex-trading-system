@@ -11,6 +11,7 @@ from shared.config import settings
 from shared.fx import size_text
 from shared.logger import get_logger
 from shared.targets import tp_levels
+from shadow import shadow_note
 from msg_links import tag
 
 log = get_logger(__name__)
@@ -269,5 +270,6 @@ class TelegramNotifier:
             f"{tag(pair)} ❌ NO SE ABRIÓ · {pair} ({strategy})\n"
             f"Motivo: {reason}\n"
             f"El gestor de riesgo rechazó esta señal: no se opera y no te llegará su cierre."
+            + shadow_note(reason)
         )
         self.send_message(text, markdown=False, reply_to=reply_to)

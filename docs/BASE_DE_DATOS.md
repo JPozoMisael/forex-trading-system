@@ -45,7 +45,7 @@ erDiagram
 | `orders` | risk-manager (reserva), execution-engine | Órdenes y posiciones, de `pending` a `closed`. Las limitadas (v6, solo simulación) pasan por `working` mientras esperan el precio; la señal original (con `order_type` y `expires_at`) va en `metadata->'signal'` | En uso |
 | `schema_version` | `init.sql` | Versión del esquema aplicada | En uso |
 | `account_snapshots` | execution-engine (pendiente) | Historial de balance y equity, para la curva de capital real | Preparada |
-| `risk_events` | monitoring (pendiente) | Rechazos y alertas, para saber por qué no se operó | Preparada |
+| `risk_events` | risk-manager | Señales rechazadas (con la señal y su SL/TP en `metadata`), para saber por qué no se operó y seguirlas en sombra (`monitoring/src/shadow.py`) | En uso desde 2026-12-29 |
 | `backtest_runs` | backtester (fase 2) | Cada validación: periodo, parámetros, métricas IS/OOS, p-valor, IC, veredicto, commit | Preparada |
 | `backtest_trades` | backtester (fase 2) | Operaciones de cada validación, en R | Preparada |
 

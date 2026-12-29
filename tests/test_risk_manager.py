@@ -152,3 +152,58 @@ def test_rejects_poor_risk_reward(eurusd_spec):
 
 def test_rejects_signal_without_entry(eurusd_spec):
     assert not evaluate_signal(make_signal(entry_price=None), make_account(), eurusd_spec, [], now=NOW).approved
+
+
+# ---------------------------------------------------------------- rechazos en sombra
+
+class _FakeCursor:
+    def __init__(self, store, fail):
+        self.store, self.fail = store, fail
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params):
+        if self.fail:
+            raise RuntimeError("BD caída")
+        self.store.append((sql, params))
+
+
+class _FakeConn:
+    closed = False
+
+    def __init__(self, fail=False):
+        self.store, self.fail = [], fail
+
+    def cursor(self):
+        return _FakeCursor(self.store, self.fail)
+
+    def close(self):
+        self.closed = True
+
+
+def test_record_rejection_saves_signal_with_default_levels():
+    from rules import RiskRulesEngine
+
+    engine = RiskRulesEngine(dsn="x", bus=object())
+    engine._conn = _FakeConn()
+    store = engine._conn.store
+    sig = make_signal(stop_loss=None, take_profit=None)
+    assert engine.record_rejection(sig, "Límite de posiciones abiertas alcanzado (3/3)")
+    sql, params = store[0]
+    assert "risk_events" in sql and params[0] == "EUR_USD" and params[2].startswith("Límite")
+    meta = params[3].adapted
+    assert meta["signal"]["entry_price"] == 1.0850
+    assert meta["stop_loss"] == pytest.approx(1.0850 - settings.default_stop_loss_pips * 0.0001)
+    assert meta["take_profit"] == pytest.approx(1.0850 + settings.default_take_profit_pips * 0.0001)
+
+
+def test_record_rejection_never_raises():
+    from rules import RiskRulesEngine
+
+    engine = RiskRulesEngine(dsn="x", bus=object())
+    engine._conn = _FakeConn(fail=True)
+    assert engine.record_rejection(make_signal(), "Límite de posiciones abiertas alcanzado (3/3)") is False

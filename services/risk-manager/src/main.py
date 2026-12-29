@@ -41,6 +41,7 @@ def main():
 
     def reject(sig: Signal, reason: str):
         log.warning(f"❌ Señal RECHAZADA por Riesgo: {sig.pair} ({sig.strategy_name}) -> Motivo: {reason}")
+        rules_engine.record_rejection(sig, reason)  # para seguirla en sombra; nunca lanza
         bus.publish(
             settings.channel_risk_alerts,
             {

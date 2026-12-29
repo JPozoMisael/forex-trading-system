@@ -16,6 +16,7 @@ from shared.config import settings
 from shared.fx import MIN_LOT, lot_for_risk, size_text
 from shared.logger import get_logger
 from shared.timefmt import fmt_local, zona
+from shadow import shadow_note
 from msg_links import tag
 
 log = get_logger(__name__)
@@ -213,6 +214,7 @@ class EmailNotifier:
             f"Motivo: {reason}\n"
             f"----------------------------------------\n"
             f"El gestor de riesgo rechazó esta señal: no se opera y no te llegará su cierre."
+            + shadow_note(reason)
         )
         self.send_message(subject, body)
 
