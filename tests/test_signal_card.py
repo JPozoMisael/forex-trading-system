@@ -26,7 +26,9 @@ def test_card_is_short_and_has_what_is_needed():
     assert len(lines) <= 16 and len(text) < 1024  # cabe como pie de la foto
     assert lines[0].endswith("COMPRA LIMITADA · USD/JPY · práctica OB · DEMO")
     assert "Entrada 162.282 · Stop 162.189 (−9.3 pips)" in text
-    assert "Objetivo 162.470 (+18.8 pips · 2.0R)" in text
+    assert "TP1 162.375 (+9.3 pips · 1R)" in text
+    assert "TP2 162.470 (+18.8 pips · 2R) ← aquí cierra el sistema" in text
+    assert "TP3 162.561 (+27.9 pips · 3R)" in text
     assert "⌛ MT5: Vencimiento → 30.12.2026 06:00 (hora XM)" in text
     assert "Se activa con las velas en ≈" in text and "Spread 4.5×" in text
     assert "Tu lote: 0.03" in text and "⚡ Alarma de mercado" in text

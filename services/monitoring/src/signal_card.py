@@ -11,6 +11,7 @@ import pandas as pd
 
 from charts import digits, display_name, move_text
 from msg_links import tag
+from shared.targets import tp_levels
 
 SIDE = {"buy": "COMPRA", "sell": "VENTA"}
 KIND = {"practica": "práctica", "prueba": "prueba", "practica_ob": "práctica OB", "ML_LightGBM": "modelo"}
@@ -64,7 +65,11 @@ def signal_card(sig: Dict[str, Any], ba: Optional[Dict[str, Any]] = None, smc_an
         if sl is not None:
             first += f" · Stop {sl:.{dg}f} ({move_text(pair, sl - entry, signed=True)})"
         lines.append(first)
-        if tp is not None:
+        targets = tp_levels(entry, sl, tp) if sl is not None else []
+        for i, (p, r) in enumerate(targets, 1):
+            lines.append(f"TP{i} {p:.{dg}f} ({move_text(pair, p - entry, signed=True)} · {round(r, 1):g}R)"
+                         + (" ← aquí cierra el sistema" if i == 2 else ""))
+        if not targets and tp is not None:
             r = abs(tp - entry) / abs(entry - sl) if sl is not None and sl != entry else None
             lines.append(f"Objetivo {tp:.{dg}f} ({move_text(pair, tp - entry, signed=True)}"
                          + (f" · {r:.1f}R" if r else "") + ")")
