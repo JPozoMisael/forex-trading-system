@@ -264,7 +264,8 @@ def signal_analysis(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: 
 
 
 def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str, Any], gran: str,
-                smc_an: Optional[Dict[str, Any]] = None, marks: Optional[List[Dict[str, Any]]] = None) -> bytes:
+                smc_an: Optional[Dict[str, Any]] = None, marks: Optional[List[Dict[str, Any]]] = None,
+                fib: Optional[Dict[str, Any]] = None) -> bytes:
     df = full.tail(BARS)
     dg = digits(pair)
     buy = str(sig.get("direction", "")).lower() == "buy"
@@ -310,6 +311,10 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     extra += [float(v) for v in (sl, tp) if isinstance(v, (int, float))] + [p for p, _ in targets]
     extra += [m["precio"] for m in marks or []]
     fit_ylim(ax, df, extra)
+    if fib:
+        from fib_signal import draw_fib
+
+        draw_fib(ax, df, fib, dg, n - 0.5)
     # Bid/Ask: dónde tienen que estar las velas (Bid) para que se active la entrada o salte el stop
     for m in marks or []:
         ax.hlines(m["precio"], n - 0.5, n - 0.5 + future, color=TEXT_SECONDARY, linewidth=1.0,
@@ -343,7 +348,8 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
              "soportes (pisos donde giró al alza). Gris: techo y piso de 24 h. Verde/naranja: hasta el TP2 "
              "(donde cierra el sistema) y hasta el stop." + ((" Rectángulos: order blocks vigentes (verde: compra; naranja: venta)." if n_obs else
                                 " Sin order blocks vigentes en este rango de precios.")
-                               + " Morado punteado: liquidez." if smc_an else ""), fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
+                               + " Morado punteado: liquidez." if smc_an else "")
+             + (" Dorado: Fibonacci del último movimiento (franja: 50–61.8 %)." if fib else ""), fontsize=7.2, color=TEXT_SECONDARY, wrap=True)
     fig.subplots_adjust(left=0.08, right=0.89, top=0.92, bottom=0.1)
     return to_png(fig)
 
@@ -452,13 +458,15 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
                        frames: Optional[Dict[str, pd.DataFrame]] = None,
                        smc_an: Optional[Dict[str, Any]] = None,
                        smc_lines: Optional[List[str]] = None,
-                       live_spread: Optional[float] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
+                       live_spread: Optional[float] = None,
+                       fib: Optional[List[Tuple[str, Dict[str, Any]]]] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
     """
     (asunto, html, texto, imágenes) del correo de señal. Sin velas: el texto de siempre sin gráfico.
     `frames`: velas de las temporalidades mayores (CONTEXT_TFS) para la línea de tendencias.
     `smc_an` / `smc_lines`: análisis por temporalidad (signal_analysis); si está, reemplaza a la
     línea de tendencias y se dibuja en el gráfico.
     `live_spread`: spread del último minuto en pips, para el bloque Bid/Ask (bidask.py).
+    `fib`: lecturas de Fibonacci (fib_signal.signal_readings); sin ellas se calculan aquí.
     """
     from bidask import bid_ask_lines, chart_marks, mt5_levels
     from email_alerts import signal_message
@@ -481,13 +489,23 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
             extra += timeframe_lines(sig, timeframe_trends(pair, candles, gran, frames or {}))
         except Exception:
             log.exception("No se pudieron leer las tendencias por temporalidad; se envía sin ellas")
+    try:
+        from fib_signal import fib_lines, signal_readings
+
+        if fib is None:
+            fib = signal_readings(sig, candles, gran, frames, BARS)
+        extra += fib_lines(pair, fib, TF_NAMES, str(sig.get("order_type") or "").lower() == "limit")
+    except Exception:
+        log.exception("No se pudo leer el Fibonacci; se envía sin él")
+        fib = []
+    chart_fib = fib[0][1] if fib and fib[0][0] == gran.upper() else None
     if candles is not None and len(candles) >= 30:
         lv = key_levels(candles)
         an = candle_anatomy(candles.iloc[-1], lv["atr"])
         extra += (["", "GRÁFICO (ayuda para leerlo; el modelo no usa estos niveles):"]
                   + level_lines(pair, sig, lv) + candle_lines(pair, an))
         try:
-            images["senal"] = plot_signal(pair, candles, sig, lv, gran, smc_an, chart_marks(ba))
+            images["senal"] = plot_signal(pair, candles, sig, lv, gran, smc_an, chart_marks(ba), chart_fib)
         except Exception:
             log.exception("No se pudo dibujar la señal; se envía sin gráfico")
     try:
@@ -544,6 +562,15 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
             except Exception as e:
                 log.warning(f"Señal: no se pudieron bajar velas {g} de {sig['pair']}: {e}")
         smc_an = signal_analysis(sig, candles, gran, frames)
+        fib = None
+        try:
+            from fib_signal import fib_flags, signal_readings
+
+            fib = signal_readings(sig, candles, gran, frames, BARS)
+            if smc_an is not None:
+                smc_an["flags"].update(fib_flags(fib))  # se guarda con el análisis para medir en febrero
+        except Exception:
+            log.exception("No se pudo leer el Fibonacci de la señal")
         smc_lines = None
         if smc_an is not None:
             from smc import analysis_lines, save_context
@@ -555,7 +582,7 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
         from bidask import live_spread_pips
 
         live = live_spread_pips(sig["pair"], quote) if (quote or fetch is None) else None
-        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines, live)
+        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines, live, fib)
     except Exception:
         log.exception("No se pudo armar el aviso de la señal; se envía el aviso en texto")
         for target in ([email] if want_email else []) + ([telegram] if want_tg else []):
