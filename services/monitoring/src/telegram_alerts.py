@@ -11,6 +11,7 @@ from shared.config import settings
 from shared.fx import size_text
 from shared.logger import get_logger
 from shared.targets import tp_levels
+from msg_links import tag
 
 log = get_logger(__name__)
 
@@ -28,14 +29,31 @@ class TelegramNotifier:
         self.bot_token = bot_token or settings.telegram_bot_token
         self.chat_id = chat_id or settings.telegram_chat_id
         self.is_configured = bool(self.bot_token and self.chat_id and self.bot_token != "tu_token_aqui")
+        self.last_message_id: Optional[int] = None  # id del último mensaje enviado (para enlazar respuestas)
+        self.links = None  # almacén (EventBus) donde se guardan los ids de los mensajes de señal (msg_links.py)
 
         if self.is_configured:
             log.info("Notificador Telegram inicializado y habilitado.")
         else:
             log.warning("TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID no configurados. Las alertas se registrarán en los logs del contenedor.")
 
-    def send_message(self, text: str, markdown: bool = True) -> bool:
-        """Envía un mensaje a Telegram. `markdown=False`: texto plano (no se rompe con "_" o "*" del texto)."""
+    @staticmethod
+    def _reply_params(reply_to: Optional[int]) -> Optional[str]:
+        """Responder a un mensaje; si ya no existe, se envía igual sin la cita."""
+        return json.dumps({"message_id": int(reply_to), "allow_sending_without_reply": True}) if reply_to else None
+
+    def _remember_id(self, res) -> None:
+        try:
+            self.last_message_id = int(res.json()["result"]["message_id"])
+        except Exception:
+            self.last_message_id = None
+
+    def send_message(self, text: str, markdown: bool = True, reply_to: Optional[int] = None) -> bool:
+        """
+        Envía un mensaje a Telegram. `markdown=False`: texto plano (no se rompe con "_" o "*" del texto).
+        `reply_to`: id del mensaje al que responde (la señal de esta operación).
+        """
+        self.last_message_id = None
         if not self.is_configured:
             log.info(f"\n[TELEGRAM SIMULADO]\n{text}\n" + "-" * 40)
             return True
@@ -48,11 +66,14 @@ class TelegramNotifier:
         }
         if markdown:
             payload["parse_mode"] = "Markdown"
+        if reply_to:
+            payload["reply_parameters"] = json.loads(self._reply_params(reply_to))
 
         try:
             res = requests.post(url, json=payload, timeout=8)
             if res.status_code == 200:
                 log.debug("Mensaje enviado a Telegram exitosamente.")
+                self._remember_id(res)
                 return True
             else:
                 log.error(f"Error enviando mensaje a Telegram (HTTP {res.status_code}): {res.text}")
@@ -61,19 +82,24 @@ class TelegramNotifier:
             log.error(f"Excepción al conectar con la API de Telegram: {e}")
             return False
 
-    def send_photo(self, png: bytes, text: str) -> bool:
+    def send_photo(self, png: bytes, text: str, reply_to: Optional[int] = None) -> bool:
         """
         Gráfico con su explicación en texto plano. El pie de una foto admite
         CAPTION_MAX caracteres: si la explicación es más larga, la foto lleva la
         primera línea y la explicación completa va en un mensaje justo después.
+        `reply_to`: id del mensaje al que responde. `last_message_id` queda con el id de la FOTO.
         """
+        self.last_message_id = None
         if not self.is_configured:
             log.info(f"\n[TELEGRAM SIMULADO: gráfico de {len(png)} bytes]\n{text}\n" + "-" * 40)
             return True
         caption = text if len(text) <= CAPTION_MAX else text.split("\n", 1)[0][:CAPTION_MAX]
         try:
+            data = {"chat_id": self.chat_id, "caption": caption}
+            if reply_to:
+                data["reply_parameters"] = self._reply_params(reply_to)
             res = requests.post(f"https://api.telegram.org/bot{self.bot_token}/sendPhoto",
-                                data={"chat_id": self.chat_id, "caption": caption},
+                                data=data,
                                 files={"photo": ("grafico.png", png, "image/png")}, timeout=30)
         except Exception as e:
             log.error(f"Excepción al enviar el gráfico a Telegram: {e}")
@@ -81,7 +107,11 @@ class TelegramNotifier:
         if res.status_code != 200:
             log.error(f"Error enviando el gráfico a Telegram (HTTP {res.status_code}): {res.text}")
             return False
-        return self.send_message(text, markdown=False) if caption != text else True
+        self._remember_id(res)
+        photo_id = self.last_message_id
+        ok = self.send_message(text, markdown=False) if caption != text else True
+        self.last_message_id = photo_id
+        return ok
 
     def send_album(self, photos: List[Tuple[str, bytes]]) -> bool:
         """
@@ -138,7 +168,7 @@ class TelegramNotifier:
                         for i, (p, r) in enumerate(levels, 1)) or f"🎯 *Take Profit:* `{tp}`"
 
         text = (
-            f"🎯 *NUEVA SEÑAL DETECTADA*\n"
+            f"{tag(pair)} 🎯 *NUEVA SEÑAL DETECTADA*\n"
             f"━━━━━━━━━━━━━━━━━━\n"
             f"📊 *Par:* `{pair}`\n"
             f"⚡ *Acción:* *{emoji_dir}*\n"
@@ -153,7 +183,7 @@ class TelegramNotifier:
         )
         self.send_message(text)
 
-    def send_order_executed_alert(self, order: Dict[str, Any]):
+    def send_order_executed_alert(self, order: Dict[str, Any], reply_to: Optional[int] = None):
         """Notificación cuando el Execution Engine envía la orden al broker."""
         if not settings.enable_telegram_orders:
             return
@@ -171,7 +201,7 @@ class TelegramNotifier:
         mode = "🟡 SIMULACIÓN" if settings.dry_run else f"🟢 MT5 {settings.mt5_server}"
 
         text = (
-            f"⚡ *ORDEN {status}*\n"
+            f"{tag(pair)} ⚡ *ORDEN {status}*\n"
             f"━━━━━━━━━━━━━━━━━━\n"
             f"🌐 *Ambiente:* `{mode}`\n"
             f"📊 *Par:* `{pair}` | *{direction}*\n"
@@ -184,7 +214,7 @@ class TelegramNotifier:
             + f"━━━━━━━━━━━━━━━━━━\n"
             + ("🛡️ _Operación asegurada con SL y TP activos_" if status == "FILLED" else "⚠️ _La orden NO se abrió_")
         )
-        self.send_message(text)
+        self.send_message(text, reply_to=reply_to)
 
     def send_trade_closed_alert(self, trade: Dict[str, Any]):
         """Notificación cuando una posición se cierra con su resultado financiero."""
@@ -211,7 +241,7 @@ class TelegramNotifier:
             pip_str = f"{pips:.1f} pips"
 
         text = (
-            f"{status_emoji}\n"
+            f"{tag(pair)} {status_emoji}\n"
             f"━━━━━━━━━━━━━━━━━━\n"
             f"📊 *Par:* `{pair}` ({direction})\n"
             f"🏁 *Motivo Cierre:* `{reason}`\n"
@@ -223,22 +253,19 @@ class TelegramNotifier:
         )
         self.send_message(text)
 
-    def send_risk_alert(self, alert: Dict[str, Any]):
-        """Notificación de alerta o violación de riesgo."""
+    def send_risk_alert(self, alert: Dict[str, Any], reply_to: Optional[int] = None):
+        """Notificación de alerta o violación de riesgo (respondiendo a la señal si se conoce)."""
         reason = alert.get("reason", "Violación de regla")
         pair = alert.get("pair", "N/A")
         strategy = alert.get("strategy", "N/A")
         if alert.get("type") == "limit_expired":
-            self.send_message(f"⌛ Orden limitada vencida · {pair}\n{reason}\nNo se abrió nada: no hubo pérdida ni "
-                              "ganancia. El OB se dejó de esperar.", markdown=False)
+            self.send_message(f"{tag(pair)} ⌛ Orden limitada vencida · {pair}\n{reason}\nNo se abrió nada: no hubo "
+                              "pérdida ni ganancia. El OB se dejó de esperar.", markdown=False, reply_to=reply_to)
             return
 
         text = (
-            f"⚠️ *ALERTA DE GESTIÓN DE RIESGO*\n"
-            f"━━━━━━━━━━━━━━━━━━\n"
-            f"🛡️ *Señal Bloqueada:* `{pair}` ({strategy})\n"
-            f"🚫 *Motivo:* `{reason}`\n"
-            f"━━━━━━━━━━━━━━━━━━\n"
-            f"🔒 _El capital se mantiene protegido._"
+            f"{tag(pair)} ❌ NO SE ABRIÓ · {pair} ({strategy})\n"
+            f"Motivo: {reason}\n"
+            f"El gestor de riesgo rechazó esta señal: no se opera y no te llegará su cierre."
         )
-        self.send_message(text)
+        self.send_message(text, markdown=False, reply_to=reply_to)

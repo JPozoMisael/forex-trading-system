@@ -5,6 +5,7 @@ pero como email en texto plano para quien prefiera revisar su bandeja de entrada
 """
 import re
 import smtplib
+import time
 from datetime import datetime, timezone
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -15,8 +16,14 @@ from shared.config import settings
 from shared.fx import MIN_LOT, lot_for_risk, size_text
 from shared.logger import get_logger
 from shared.timefmt import fmt_local, zona
+from msg_links import tag
 
 log = get_logger(__name__)
+
+# Reintentos del envío SMTP: Gmail a veces corta la conexión ("Connection unexpectedly closed") cuando
+# llegan varios correos seguidos. Esperas entre intentos, en segundos.
+SMTP_RETRY_WAITS = (15, 45)
+_sleep = time.sleep
 
 
 def parse_recipients(raw: str) -> List[str]:
@@ -72,16 +79,29 @@ class EmailNotifier:
         msg["From"] = self.sender
         msg["To"] = self.recipient
 
-        try:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=10) as server:
-                server.starttls()
-                server.login(self.sender, self.app_password)
-                server.sendmail(self.sender, self.recipients, msg.as_string())
+        if self._smtp_send(msg, subject, timeout=10):
             log.debug(f"Correo '{subject}' enviado exitosamente.")
             return True
-        except Exception as e:
-            log.error(f"Error enviando correo '{subject}': {e}")
-            return False
+        return False
+
+    def _smtp_send(self, msg, subject: str, timeout: int) -> bool:
+        """Envía por SMTP con reintentos (SMTP_RETRY_WAITS). Devuelve si salió."""
+        for attempt in range(len(SMTP_RETRY_WAITS) + 1):
+            try:
+                with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=timeout) as server:
+                    server.starttls()
+                    server.login(self.sender, self.app_password)
+                    server.sendmail(self.sender, self.recipients, msg.as_string())
+                if attempt:
+                    log.info(f"Correo '{subject}' enviado en el intento {attempt + 1}.")
+                return True
+            except Exception as e:
+                if attempt < len(SMTP_RETRY_WAITS):
+                    log.warning(f"Correo '{subject}' falló ({e}); se reintenta en {SMTP_RETRY_WAITS[attempt]} s.")
+                    _sleep(SMTP_RETRY_WAITS[attempt])
+                else:
+                    log.error(f"Error enviando correo '{subject}' tras {attempt + 1} intentos: {e}")
+        return False
 
     def send_html(self, subject: str, html: str, text: str, images: Optional[Dict[str, bytes]] = None) -> bool:
         """Correo HTML con versión en texto plano e imágenes PNG incrustadas (en el HTML: src="cid:<nombre>")."""
@@ -103,16 +123,10 @@ class EmailNotifier:
             img.add_header("Content-Disposition", "inline", filename=f"{name}.png")
             msg.attach(img)
 
-        try:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=20) as server:
-                server.starttls()
-                server.login(self.sender, self.app_password)
-                server.sendmail(self.sender, self.recipients, msg.as_string())
+        if self._smtp_send(msg, subject, timeout=20):
             log.info(f"Correo '{subject}' enviado a {self.recipient}.")
             return True
-        except Exception as e:
-            log.error(f"Error enviando correo '{subject}': {e}")
-            return False
+        return False
 
     def send_system_alert(self, failing: str, recovered: bool = False):
         """Aviso de fallo o recuperación de componentes del sistema."""
@@ -166,7 +180,7 @@ class EmailNotifier:
             pnl_str = f"-${abs(pnl):.2f} USD"
             pip_str = f"{pips:.1f} pips"
 
-        subject = f"[{status}] {pair} {pnl_str}"
+        subject = f"{tag(pair)} [{status}] {pair} {pnl_str}"
         body = (
             f"{status}\n"
             f"----------------------------------------\n"
@@ -186,18 +200,17 @@ class EmailNotifier:
         pair = alert.get("pair", "N/A")
         strategy = alert.get("strategy", "N/A")
         if alert.get("type") == "limit_expired":
-            self.send_message(f"[Orden limitada vencida] {pair}",
+            self.send_message(f"{tag(pair)} [Orden limitada vencida] {pair}",
                               f"{reason}\nNo se abrió nada: no hubo pérdida ni ganancia. El OB se dejó de esperar.")
             return
 
-        subject = f"[Alerta de Riesgo] {pair} bloqueada"
+        subject = f"{tag(pair)} [No se abrió] {pair} ({strategy})"
         body = (
-            f"ALERTA DE GESTIÓN DE RIESGO\n"
+            f"NO SE ABRIÓ: {pair} ({strategy})\n"
             f"----------------------------------------\n"
-            f"Señal Bloqueada: {pair} ({strategy})\n"
             f"Motivo: {reason}\n"
             f"----------------------------------------\n"
-            f"El capital se mantiene protegido."
+            f"El gestor de riesgo rechazó esta señal: no se opera y no te llegará su cierre."
         )
         self.send_message(subject, body)
 
@@ -233,7 +246,7 @@ def order_executed_message(order: Dict[str, Any]):
         v, e = order.get(key), order.get("entry_price")
         return f" ({move_text(pair, float(v) - float(e))} de la entrada)" if isinstance(v, (int, float)) and e else ""
 
-    subject = f"[Orden {status}] {pair} {side}{kind} · {mode}"
+    subject = f"{tag(pair)} [Orden {status}] {pair} {side}{kind} · {mode}"
     opened = raw_status == "FILLED"
     head = (f"ORDEN {status}: la operación ya está en curso. Te llega otro correo cuando se cierre "
             f"(en el stop o en el objetivo)." if opened else f"ORDEN {status}: la operación NO se abrió.")
@@ -402,11 +415,11 @@ def signal_message(sig: Dict[str, Any]):
         return f" ({move_text(pair, float(v) - float(e))})" if isinstance(v, (int, float)) and e else ""
 
     conf_txt = f"{float(conf) * 100:.0f} %" if isinstance(conf, (int, float)) else "-"
-    subject = f"[Señal] {pair} {side}{kind} · {conf_txt}"
+    subject = f"{tag(pair)} [Señal] {pair} {side}{kind} · {conf_txt}"
     if limit:
-        subject = f"[Señal] {pair} {side} LIMITADA{kind}"
+        subject = f"{tag(pair)} [Señal] {pair} {side} LIMITADA{kind}"
     lines = [
-        f"SEÑAL: {side} {'LIMITADA ' if limit else ''}{pair}{kind}",
+        f"{tag(pair)} SEÑAL: {side} {'LIMITADA ' if limit else ''}{pair}{kind}",
         account_line(sig),
         "----------------------------------------",
         f"Entrada (orden limitada, espera el precio): {px('entry_price')}" if limit else

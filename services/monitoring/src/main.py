@@ -23,6 +23,7 @@ from email_alerts import EmailNotifier
 from health_check import HealthChecker, failure_message
 from daily_report import due_slot, send_daily_report
 from trade_report import send_trade_report
+from msg_links import reply_for_event
 from signal_chart import send_signal_report
 from weekly_balance import maybe_send_weekly_balance
 from retrain_job import maybe_start_retrain_exam
@@ -221,6 +222,7 @@ def main():
 
     bus = EventBus()
     notifier = TelegramNotifier()
+    notifier.links = bus  # ids de los mensajes de señal, para enlazar la orden y el cierre (msg_links.py)
     email_notifier = EmailNotifier()
     checker = HealthChecker()
 
@@ -269,8 +271,12 @@ def main():
 
             # Resto: cada canal en su propio try/except, así un fallo en Telegram
             # no impide que el Email para el mismo evento salga, y viceversa.
+            # En Telegram, la orden abierta y el rechazo responden al mensaje de su señal.
             for label, target in (("Telegram", notifier), ("Email", email_notifier)):
                 try:
+                    if label == "Telegram":
+                        getattr(target, method)(data, reply_to=reply_for_event(channel, data, bus))
+                        continue
                     getattr(target, method)(data)
                 except Exception as ev_err:
                     log.error(f"Error despachando alerta {label} para canal '{channel}': {ev_err}")

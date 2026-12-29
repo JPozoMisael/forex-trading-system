@@ -170,8 +170,10 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
     practice = t.get("strategy") == PRACTICE_STRATEGY
     ob_practice = t.get("strategy") == OB_PRACTICE_STRATEGY
     tag = "Práctica · " if practice else ("Práctica OB · " if ob_practice else "")
-    subject = (f"[{tag}{'Operación ganadora' if won else 'Operación cerrada con pérdida'}] {display_name(pair)} {side} · "
-               f"{reason} · {money} ({move_text(pair, move, signed=True)})")
+    from msg_links import tag as color_tag
+
+    subject = (f"{color_tag(pair)} [{tag}{'Operación ganadora' if won else 'Operación cerrada con pérdida'}] "
+               f"{display_name(pair)} {side} · {reason} · {money} ({move_text(pair, move, signed=True)})")
     esperaba = "subiera" if buy else "bajara"
     hizo = ("subió" if exit_p > entry else "bajó") if exit_p is not None else "se movió"
     who = ("Como práctica del reporte, el sistema abrió" if practice else
@@ -190,14 +192,15 @@ def build_trade_email(t: Dict[str, Any], has_chart: bool,
     def px(v):
         return f"{v:.{d}f}" if v is not None else "-"
 
-    rows = [("Dirección", side), ("Entrada", f"{px(entry)} · {fmt_local(t['opened_at'])}"),
+    rows = ([("Señal recibida", fmt_local(t["signal_time"]))] if t.get("signal_time") is not None else []) + [
+            ("Dirección", side), ("Entrada", f"{px(entry)} · {fmt_local(t['opened_at'])}"),
             ("Salida", f"{px(exit_p)} · {fmt_local(t['closed_at'])} ({reason})"),
             ("Stop Loss", f"{px(sl)} ({move_text(pair, sl - entry)} de la entrada)" if sl is not None else "-"),
             ("Take Profit", f"{px(tp)} ({move_text(pair, tp - entry)} de la entrada)" if tp is not None else "-"),
             ("Resultado", f"{money} · {move_text(pair, move, signed=True)} · {r_txt}"),
             ("Duración", dur), ("Tamaño", f"{t['lots']:.2f} lotes" if t.get("lots") else "-")]
     if sl is not None and tp is not None and sl != entry:
-        rows.insert(5, ("Riesgo / Beneficio", f"1 : {abs(tp - entry) / abs(entry - sl):.2f}"))
+        rows.insert([k for k, _ in rows].index("Resultado"), ("Riesgo / Beneficio", f"1 : {abs(tp - entry) / abs(entry - sl):.2f}"))
 
     best = best_r_text(t)
     if best:
@@ -277,6 +280,9 @@ def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = No
             ctx = load_ctx(order)
         except Exception:
             log.exception("No se pudo leer el análisis de entrada; se envía sin él")
+        from msg_links import order_signal_time
+
+        t["signal_time"] = order_signal_time(order)
         subject, html, text = build_trade_email(t, has_chart=bool(images), ctx=ctx)
     except Exception:
         log.exception("No se pudo armar el aviso de la operación; se envía el aviso en texto")
@@ -286,21 +292,26 @@ def send_trade_report(email, trade: Dict[str, Any], now: Optional[datetime] = No
             except Exception:
                 log.exception("No se pudo enviar el aviso en texto de la operación")
         return False
+    # Telegram primero (el correo puede tardar si hay que reintentarlo), como respuesta a la señal
+    if want_tg:
+        try:
+            from msg_links import order_signal_key, recall
+
+            reply = recall(getattr(telegram, "links", None), order_signal_key(order))
+            kw = {"reply_to": reply} if reply else {}
+            if "operacion" in images:
+                telegram.send_photo(images["operacion"], text, **kw)
+            else:
+                telegram.send_message(text, markdown=False, **kw)
+            if "temporalidades" in images:
+                telegram.send_photo(images["temporalidades"],
+                                    f"{display_name(t['pair'])} · la operación en diario, 4 horas, 1 hora y 15 minutos")
+        except Exception:
+            log.exception("No se pudo enviar la operación por Telegram")
     sent = False
     if want_email:
         try:
             sent = email.send_html(subject, html, text, images=images)
         except Exception:
             log.exception("No se pudo enviar el correo de la operación")
-    if want_tg:
-        try:
-            if "operacion" in images:
-                telegram.send_photo(images["operacion"], text)
-            else:
-                telegram.send_message(text, markdown=False)
-            if "temporalidades" in images:
-                telegram.send_photo(images["temporalidades"],
-                                    f"{display_name(t['pair'])} · la operación en diario, 4 horas, 1 hora y 15 minutos")
-        except Exception:
-            log.exception("No se pudo enviar la operación por Telegram")
     return sent

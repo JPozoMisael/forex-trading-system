@@ -55,7 +55,7 @@ def test_level_lines_warn_about_resistance_before_target():
 def test_signal_email_has_chart_and_guide():
     df = _candles()
     subject, html, text, images = build_signal_email(_sig(df), df, "H1")
-    assert subject.startswith("[Señal] EUR_USD COMPRA · práctica")
+    assert subject.startswith("🔵 [Señal] EUR_USD COMPRA · práctica")
     assert images["senal"][:4] == b"\x89PNG" and images["guia"][:4] == b"\x89PNG"
     assert 'src="cid:guia"' in html
     assert 'src="cid:senal"' in html and "Cómo leer el gráfico" in html and "Mechas" in html

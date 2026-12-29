@@ -29,7 +29,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from charts import (DOWN, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, TIMEFRAMES, UP, digits,
-                    display_name, draw_candles, draw_emas, draw_position, fetch_recent, fit_ylim, move_text,
+                    display_name, draw_candles, draw_emas, draw_position, fetch_recent, fit_ylim, instrument_band,
+                    move_text,
                     new_figure, price_tag, style_axes, time_ticks, timeframe_summary, to_png)
 from shared.config import settings
 from shared.logger import get_logger
@@ -199,10 +200,14 @@ def draw_smc(ax, an: Dict[str, Any], index: pd.DatetimeIndex, entry: float, lo: 
         color = UP if ob["dir"] == "alcista" else DOWN
         x0 = max(int(index.searchsorted(ob["time"], side="right")) - 1, 0) - 0.5
         bottom, top = max(ob["bottom"], lo), min(ob["top"], hi)
-        ax.add_patch(plt.Rectangle((x0, bottom), n - 0.5 - x0, top - bottom, facecolor=color, alpha=0.16,
-                                   edgecolor=color, linewidth=0.9, zorder=1))
+        # Relleno y borde marcados: en la captura del celular un OB tenue no se distingue del fondo
+        ax.add_patch(plt.Rectangle((x0, bottom), n - 0.5 - x0, top - bottom, facecolor=color, alpha=0.28,
+                                   edgecolor="none", zorder=1))
+        ax.add_patch(plt.Rectangle((x0, bottom), n - 0.5 - x0, top - bottom, facecolor="none",
+                                   edgecolor=color, linewidth=1.6, zorder=2))
         y = last_y = min((top + bottom) / 2, last_y - gap)
-        ax.annotate(f"OB {TF_SHORT[ob['tf']]} {ob['dir']}{'' if ob['tocado'] else ' · sin tocar'}",
+        ax.annotate(f"OB {TF_SHORT[ob['tf']]} {ob['dir']}{'' if ob['tocado'] else ' · sin tocar'} "
+                    f"{ob['bottom']:.{dg}f}–{ob['top']:.{dg}f}",
                     xy=(n * 0.42, y) if x0 < n * 0.33 else (min(x0 - 0.6, n - 12.5), y), ha="center" if x0 < n * 0.33 else "right", va="center", fontsize=7.2, color=color, fontweight="bold", zorder=9,
                     bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=color, linewidth=0.6, alpha=0.92))
     pending = [x for x in an["liquidez"] if x["estado"] == "pendiente"]
@@ -296,6 +301,7 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     time_ticks(ax, df.index, gran)
     style_axes(ax)
     price_tag(ax, df, pair)
+    instrument_band(fig, pair)
     kind = {"practica": " · práctica", "practica_ob": " · práctica OB (orden limitada)"}.get(
         sig.get("strategy_name") or "", "")
     tf = TF_NAMES.get(gran.upper(), gran)
@@ -511,18 +517,24 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
             except Exception:
                 log.exception("No se pudo enviar el aviso en texto de la señal")
         return False
-    sent = False
-    if want_email:
-        try:
-            sent = email.send_html(subject, html, text, images=images)
-        except Exception:
-            log.exception("No se pudo enviar el correo de la señal")
+    # Telegram primero: es inmediato, y el correo puede tardar si hay que reintentarlo
     if want_tg:
         try:
             if "senal" in images:
                 telegram.send_photo(images["senal"], text)
             else:
                 telegram.send_message(text, markdown=False)
+            from msg_links import remember, signal_key
+
+            remember(getattr(telegram, "links", None), signal_key(sig.get("pair"), sig.get("strategy_name"),
+                                                                  sig.get("timestamp")),
+                     getattr(telegram, "last_message_id", None))
         except Exception:
             log.exception("No se pudo enviar la señal por Telegram")
+    sent = False
+    if want_email:
+        try:
+            sent = email.send_html(subject, html, text, images=images)
+        except Exception:
+            log.exception("No se pudo enviar el correo de la señal")
     return sent

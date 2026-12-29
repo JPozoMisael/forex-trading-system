@@ -804,3 +804,124 @@ def test_detailed_chart_failure_falls_back_to_simple(monkeypatch):
     assert send_trade_report(email, trade, now=now, load=lambda _id: order, fetch=_fake_fetch(candles))
     images = email.html[0][3]
     assert images["operacion"][:4] == b"\x89PNG" and "temporalidades" not in images
+
+
+# --- Color por instrumento y enlace de los avisos con su señal (msg_links.py) ---
+
+class _Store:
+    def __init__(self):
+        self.d = {}
+
+    def set_json(self, key, value, ttl_seconds=None):
+        self.d[key] = value
+
+    def get_json(self, key):
+        return self.d.get(key)
+
+
+class _LinkTelegram(_FakeTelegram):
+    links = None
+    last_message_id = None
+
+    def __init__(self):
+        super().__init__()
+        self.replies = []
+
+    def send_photo(self, png, text, reply_to=None):
+        self.replies.append(reply_to)
+        self.last_message_id = 500 + len(self.photos)
+        return super().send_photo(png, text)
+
+
+def test_tags_and_keys():
+    from msg_links import order_signal_key, signal_key, tag
+
+    assert tag("EUR_USD") == "🔵" and tag("XAU/USD") == "🟡" and tag("USD_JPY") == "🟣" and tag("XYZ") == "⚫"
+    k1 = signal_key("EUR_USD", "practica", "2026-12-28T04:00:00+00:00")
+    k2 = signal_key("EUR_USD", "practica", "2026-12-28T04:00:00Z")
+    assert k1 == k2 and signal_key("EUR_USD", "x", None) is None
+    order = {"pair": "EUR_USD", "strategy_name": "practica",
+             "metadata": '{"signal": {"timestamp": "2026-12-28T04:00:00"}}'}
+    assert order_signal_key(order) == k1
+
+
+def test_closed_trade_replies_to_its_signal_message():
+    from msg_links import signal_key
+    from trade_report import send_trade_report
+
+    candles = _report_data(False).candles
+    trade, order = _closed_trade(candles)
+    sig_ts = candles.index[-21].isoformat()
+    order.update({"pair": "EUR_USD", "strategy_name": "ML_LightGBM", "metadata": {"signal": {"timestamp": sig_ts}}})
+    store = _Store()
+    store.set_json(signal_key("EUR_USD", "ML_LightGBM", sig_ts), 321)
+    email, tg = _FakeEmail(), _LinkTelegram()
+    tg.links = store
+    now = candles.index[-1].to_pydatetime() + timedelta(hours=1)
+    assert send_trade_report(email, trade, now=now, load=lambda _id: order, fetch=_fake_fetch(candles), telegram=tg)
+    assert tg.replies[0] == 321
+    subject, html, text, _ = email.html[0]
+    assert subject.startswith("🔵 ") and "Señal recibida:" in text
+
+
+def test_signal_message_id_is_remembered_and_rejection_replies():
+    import telegram_alerts
+    from msg_links import reply_for_event
+    from msg_links import signal_key
+    from shared.config import settings
+    from signal_chart import send_signal_report
+
+    store = _Store()
+    tg = _LinkTelegram()
+    tg.links = store
+    sig = {"pair": "XAU_USD", "direction": "sell", "strategy_name": "practica_ob", "entry_price": 3616.9,
+           "stop_loss": 3649.5, "take_profit": 3567.9, "timestamp": "2026-12-28T04:00:00+00:00"}
+
+    def broken(*a, **k):
+        raise ConnectionError("sin internet")
+
+    send_signal_report(None, sig, fetch=broken, telegram=tg)
+    key = signal_key("XAU_USD", "practica_ob", sig["timestamp"])
+    assert store.get_json(key) is None or store.get_json(key) > 0
+    store.set_json(key, 777)
+    alert = {"type": "signal_rejected", "pair": "XAU_USD", "strategy": "practica_ob",
+             "reason": "Límite de posiciones abiertas alcanzado (3/3)", "timestamp": sig["timestamp"]}
+    assert reply_for_event(settings.channel_risk_alerts, alert, store) == 777
+    sent = []
+    real = telegram_alerts.TelegramNotifier()
+    real.send_message = lambda text, markdown=True, reply_to=None: sent.append((text, reply_to))
+    real.send_risk_alert(alert, reply_to=777)
+    assert sent[0][0].startswith("🟡 ❌ NO SE ABRIÓ") and "no te llegará su cierre" in sent[0][0] and sent[0][1] == 777
+
+
+def test_email_retries_then_succeeds(monkeypatch):
+    import email_alerts
+
+    calls = {"n": 0}
+
+    class SMTP:
+        def __init__(self, *a, **k):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise ConnectionError("Connection unexpectedly closed")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, *a):
+            pass
+
+        def sendmail(self, *a):
+            pass
+
+    waits = []
+    monkeypatch.setattr(email_alerts.smtplib, "SMTP", SMTP)
+    monkeypatch.setattr(email_alerts, "_sleep", waits.append)
+    em = email_alerts.EmailNotifier(sender="a@b.com", app_password="x", recipient="c@d.com")
+    assert em.send_html("s", "<p>h</p>", "t") and calls["n"] == 3 and waits == [15, 45]

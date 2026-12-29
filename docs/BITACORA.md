@@ -5,6 +5,24 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-29 (pruebas de solidez para febrero; colores por instrumento y avisos enlazados) · DESKTOP-QQ3KOCN
+
+- Redeploy del 28/12 verificado: log sin duplicados, "CUENTA RECOMENDADA" en cada señal. Señal del **modelo** (52 %) VENTA XAU_USD abierta en simulación (0.03 lotes, 3616.64, SL 3649.31, TP 3567.63) y una práctica OB de oro llenada (3616.38). Dos prácticas OB (EUR_USD venta, USD_JPY compra) **rechazadas** por el cupo de 3 del grupo OB, pero el aviso decía "Enviada al gestor de riesgo" (no hay aviso de rechazo). Dos correos de señal fallaron ("Connection unexpectedly closed", 3 correos en 20 s); los de señal y de operación cerrada no se reintentan. **Pendiente de respuesta del usuario:** reintentos de correo y aviso de señal no abierta.
+- El usuario preguntó por skills de Claude para trading en GitHub. Se leyó `backtest-expert` (tradermonty/claude-trading-skills: SKILL.md, references y `evaluate_backtest.py`; no se instaló nada). Lo que pide y ya hacemos: hipótesis y reglas fijadas antes, ≥ 10 años (15), walk-forward, registro de todas las variantes (Bonferroni, 44), muestra mínima; además nosotros tenemos permutación y bootstrap. Su puntuación 0–100 no sirve (pensada para acciones y más laxa que nuestro veredicto).
+- **Propuesta para la revisión del 2027-02-09 (pruebas de solidez del modelo actual, NO estrategias nuevas; pre-registrar multiplicadores y regla de decisión en `config.yaml` antes de correr, y no elegir la mejor variante):**
+  1. **Costos castigados:** repetir la validación con spread + deslizamiento ×1.5 y ×2. Regla tentativa: si con ×1.5 la expectativa queda ≤ 0, no se considera dinero real.
+  2. **Sensibilidad de parámetros (mesetas, no picos):** stop al 50/75/100/125/150 % de 2 ATR y objetivo al 80–120 % de 3 ATR (o del 1.5R). Si solo funciona con los valores exactos, la ventaja es de ajuste.
+  3. **Año por año y por régimen:** resultado de cada año (¿gana en la mayoría? ¿depende de 1–2 años?) y separado por volatilidad (ATR alto/bajo) y tendencia, en lugar del VIX de la skill.
+  - Menor: entrar una vela después (la skill: desplazar la entrada ±15–30 min) para ver si la ventaja es frágil.
+- **Mensajes más fáciles de seguir** (pedido del usuario: "dividir por color cada divisa o metal" y no perder qué cierre es de qué señal), `msg_links.py`:
+  - **Color por instrumento**: cada aviso empieza con su círculo (🔵 EUR/USD, 🟣 USD/JPY, 🟡 oro, 🟠 BTC, 🟤 GBP/USD, ⚪ AUD/USD; sin verde ni rojo porque ya significan compra/venta). Telegram y asunto del correo. Los gráficos llevan una franja del mismo color a la izquierda.
+  - **Enlace con la señal**: en Telegram, la orden abierta, el rechazo y el cierre salen como **respuesta** al mensaje de su señal (tocando la cita se salta a la señal). El id del mensaje se guarda en Redis 30 días (`tg:signal_msg:<par>:<estrategia>:<hora>`); la clave del cierre sale de `orders.metadata.signal`. Si falla Redis o el mensaje ya no existe, el aviso sale igual. El cierre dice además "Señal recibida: <fecha>".
+  - **Rechazo más claro**: "❌ NO SE ABRIÓ · <par> (<estrategia>) · Motivo… no se opera y no te llegará su cierre" (antes "ALERTA DE GESTIÓN DE RIESGO · Señal Bloqueada"; ya existía, pero no se entendía).
+  - **Reintentos de correo**: 2 reintentos (15 s y 45 s) en todos los correos; Telegram sale primero para no esperar al correo.
+  - **Order blocks más visibles** en el gráfico de señal y en el de operación cerrada: relleno más fuerte, borde grueso y el rango de precios en la etiqueta.
+- 342 tests pasan.
+- **Siguiente paso:** commit + push y redeploy; ver en la próxima señal el círculo de color, la franja y los OB, y que la orden abierta/cerrada llegue como respuesta a la señal. Esperar el cierre de las dos ventas de oro para ver el gráfico detallado.
+
 ## 2026-12-27/28 (log más limpio, gráfico detallado de operaciones) · DESKTOP-QQ3KOCN
 
 - El usuario pegó el log del servidor (domingo, mercado cerrado): todo sano; las últimas velas de forex son del 25/12 07:00 UTC y del oro del 24/12 18:00 UTC (cierres de Navidad). Semana de fiestas: volumen ~30–40 % menor del 22 al 31 de diciembre (15 años de H1); lo normal vuelve desde el 5 de enero.

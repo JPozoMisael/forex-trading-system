@@ -171,5 +171,5 @@ def test_el_grafico_marca_solo_los_order_blocks_visibles():
     fig, ax = plt.subplots()
     assert draw_smc(ax, an, index, 1.10, 1.08, 1.12, 5) == 1
     assert ax.patches[0].get_x() == 9.5  # empieza en la vela que lo formó (10:00)
-    assert [t.get_text() for t in ax.texts] == ["OB 4 h alcista · sin tocar"]
+    assert [t.get_text() for t in ax.texts] == ["OB 4 h alcista · sin tocar 1.09000–1.09500"]
     plt.close(fig)

@@ -20,8 +20,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from charts import (DOWN, GRID, REFERENCE, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, UP, bar_index, display_name,
-                    digits, draw_candles, draw_emas, fetch_recent, fit_ylim, move_text, new_figure, style_axes,
-                    time_ticks, to_png)
+                    digits, draw_candles, draw_emas, fetch_recent, fit_ylim, instrument_band, move_text, new_figure,
+                    style_axes, time_ticks, to_png)
 from shared.config import GRANULARITY_MINUTES
 from shared.dukascopy import only_closed
 from shared.logger import get_logger
@@ -249,9 +249,12 @@ def decorate_trade(ax, df: pd.DataFrame, t: Dict[str, Any], path: Optional[Dict[
             if top <= bottom:
                 continue
             color = UP if ob["dir"] == "alcista" else DOWN
-            ax.add_patch(plt.Rectangle((-0.5, bottom), n, top - bottom, facecolor=color, alpha=0.10,
-                                       edgecolor=color, linewidth=0.8, linestyle="--", zorder=0))
-            ax.annotate(f"OB {TF_SHORT.get(ob['tf'], ob['tf'])} {ob['dir']}{'' if ob['tocado'] else ' · sin tocar'}",
+            ax.add_patch(plt.Rectangle((-0.5, bottom), n, top - bottom, facecolor=color, alpha=0.22,
+                                       edgecolor="none", zorder=0))
+            ax.add_patch(plt.Rectangle((-0.5, bottom), n, top - bottom, facecolor="none",
+                                       edgecolor=color, linewidth=1.4, zorder=1))
+            ax.annotate(f"OB {TF_SHORT.get(ob['tf'], ob['tf'])} {ob['dir']}{'' if ob['tocado'] else ' · sin tocar'} "
+                        f"{ob['bottom']:.{dg}f}–{ob['top']:.{dg}f}",
                         xy=(0, (top + bottom) / 2), xytext=(2, 0), textcoords="offset points", va="center",
                         fontsize=7, color=color, fontweight="bold", zorder=9,
                         bbox=dict(boxstyle="round,pad=0.15", facecolor=SURFACE, edgecolor="none", alpha=0.85))
@@ -354,6 +357,7 @@ def plot_trade_timeframes(pair: str, frames: Dict[str, pd.DataFrame], t: Dict[st
         ax.set_title(title, loc="left", fontsize=9, color=TEXT_PRIMARY, pad=6)
     for ax in list(axes.flat)[len(grans):]:
         ax.set_visible(False)
+    instrument_band(fig, pair)
     fig.suptitle(f"{display_name(pair)} · {'COMPRA' if buy else 'VENTA'} {entry:.{dg}f} en varias temporalidades",
                  x=0.01, ha="left", fontsize=12, color=TEXT_PRIMARY)
     fig.text(0.01, 0.008, f"Horas: {zona()}. Franja: el tiempo que estuvo abierta (verde ganó, naranja perdió). "

@@ -109,7 +109,7 @@ def test_closed_practice_email_says_it_was_practice():
          "closed_at": pd.Timestamp("2026-11-11 16:00", tz="UTC"), "duration_minutes": 180, "pnl": -100.0,
          "exit_reason": "sl", "r": -1.0, "lots": 0.5, "strategy": PRACTICE_STRATEGY}
     subject, _, text = build_trade_email(t, has_chart=False)
-    assert subject.startswith("[Práctica · Operación cerrada con pérdida]")
+    assert subject.startswith("🔵 [Práctica · Operación cerrada con pérdida]")
     assert "Como práctica del reporte, el sistema abrió una COMPRA" in text
 
 
@@ -135,7 +135,7 @@ def test_order_email_is_in_plain_spanish():
         "pair": "XAU_USD", "direction": "sell", "status": "filled", "units": 2, "volume_lots": 0.02,
         "entry_price": 3788.89, "stop_loss": 3822.843, "take_profit": 3737.96, "broker_ticket": "SIM_X",
         "strategy_name": "practica"})
-    assert subject.startswith("[Orden ABIERTA] XAU_USD VENTA · práctica")
+    assert subject.startswith("🟡 [Orden ABIERTA] XAU_USD VENTA · práctica")
     assert "ya está en curso" in body and "0.02 lotes (2 onzas)" in body
     assert "Stop Loss: 3822.84 (33.95 USD/oz de la entrada)" in body
     _, rejected = order_executed_message({"pair": "EUR_USD", "direction": "buy", "status": "rejected",
@@ -169,7 +169,7 @@ def test_signal_email_explains_why():
     subject, body = signal_message({"pair": "EUR_USD", "direction": "buy", "strategy_name": "practica",
                                     "confidence": 0.44, "entry_price": 1.094571, "stop_loss": 1.0924,
                                     "take_profit": 1.09783, "metadata": {"umbral": 0.5, "por_que": factores}})
-    assert subject == "[Señal] EUR_USD COMPRA · práctica · 44 %"
+    assert subject == "🔵 [Señal] EUR_USD COMPRA · práctica · 44 %"
     assert "Entrada aprox.: 1.09457" in body and "No llega al 50 %" in body
     assert "↑ a favor: en las últimas " in body and "el precio bajó 0.40 %" in body  # el periodo depende de la temporalidad
     assert "↑ a favor: RSI 14 en 28" in body

@@ -284,6 +284,14 @@ def draw_position(ax, x0: float, x1: float, pair: str, buy: bool, entry: float, 
                 bbox=dict(boxstyle="round,pad=0.25", facecolor=SURFACE, edgecolor=GRID))
 
 
+def instrument_band(fig, pair: str):
+    """Franja del color del instrumento en el borde izquierdo (el mismo color del círculo del mensaje)."""
+    from msg_links import color
+
+    fig.patches.append(plt.Rectangle((0, 0), 0.007, 1, transform=fig.transFigure, facecolor=color(pair),
+                                     edgecolor="none", zorder=10))
+
+
 def to_png(fig) -> bytes:
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=SURFACE)
@@ -317,6 +325,7 @@ def plot_timeframes(pair: str, frames: Dict[str, pd.DataFrame]) -> bytes:
                      loc="left", fontsize=9.5, color=TEXT_PRIMARY, pad=6)
     for ax in list(axes.flat)[len(grans):]:
         ax.set_visible(False)
+    instrument_band(fig, pair)
     fig.suptitle(f"{display_name(pair)} en varias temporalidades", x=0.01, ha="left", fontsize=12,
                  color=TEXT_PRIMARY)
     fig.text(0.01, 0.008, f"Horas: {zona()}. Líneas: EMA 50 (azul), EMA 200 (gris), Fibonacci (punteado) y "
@@ -406,6 +415,7 @@ def plot_trade(pair: str, candles: pd.DataFrame, gran: str, trade: Dict[str, Any
     time_ticks(ax, df.index, gran)
     style_axes(ax)
     price_tag(ax, df, pair)
+    instrument_band(fig, pair)
     gname = {"M5": "5 minutos", "M15": "15 minutos", "H1": "1 hora", "H4": "4 horas"}.get(gran, gran)
     ax.set_title(f"{display_name(pair)} · {'COMPRA' if buy else 'VENTA'} · velas de {gname}",
                  loc="left", fontsize=11.5, color=TEXT_PRIMARY, pad=10)
