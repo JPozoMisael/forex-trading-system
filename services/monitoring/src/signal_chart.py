@@ -454,6 +454,30 @@ def plot_guide() -> bytes:
     return to_png(fig)
 
 
+DETAIL_MARK = "━━━━━━━━ DETALLE ━━━━━━━━"  # separa la tarjeta corta del detalle (Telegram los manda aparte)
+
+
+def card_lines(sig, ba, smc_an, candles, marks) -> List[str]:
+    """Tarjeta corta (signal_card.py) con la cuenta recomendada y el lote del usuario si tiene saldo configurado."""
+    from email_alerts import account_advice
+    from shared.fx import lot_for_risk
+    from signal_card import DETAIL_HINT, signal_card
+
+    lot = None
+    entry, sl = sig.get("entry_price"), sig.get("stop_loss")
+    if settings.my_balance_usd > 0 and all(isinstance(v, (int, float)) for v in (entry, sl)):
+        lot = lot_for_risk(sig.get("pair", ""), settings.my_balance_usd, settings.my_risk_pct, float(entry), float(sl))
+    return signal_card(sig, ba, smc_an, candles, marks, account_advice(sig)[0], lot) + ["", DETAIL_HINT]
+
+
+def split_card(text: str) -> Tuple[str, Optional[str]]:
+    """(tarjeta, detalle) del texto de la señal; sin separador, todo es tarjeta."""
+    if DETAIL_MARK not in text:
+        return text, None
+    card, detail = text.split(DETAIL_MARK, 1)
+    return card.strip(), "📚 DETALLE\n" + detail.strip()
+
+
 def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: str,
                        frames: Optional[Dict[str, pd.DataFrame]] = None,
                        smc_an: Optional[Dict[str, Any]] = None,
@@ -519,6 +543,10 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
     except Exception:
         log.exception("No se pudo dibujar la guía; se envía solo en texto")
     text_full = text + ("\n" + "\n".join(extra) if extra else "")
+    try:
+        text_full = "\n".join(card_lines(sig, ba, smc_an, candles, marks)) + "\n\n" + DETAIL_MARK + "\n" + text_full
+    except Exception:
+        log.exception("No se pudo armar la tarjeta corta de la señal; se envía solo el detalle")
     guide_html = "".join(f"<li><b>{escape(k)}:</b> {escape(v)}</li>" for k, v in GUIDE)
     img = ('<img src="cid:senal" alt="Gráfico de la señal" style="width:100%;max-width:900px">'
            if "senal" in images else "")
@@ -610,15 +638,22 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
     # Telegram primero: es inmediato, y el correo puede tardar si hay que reintentarlo
     if want_tg:
         try:
+            card, detail = split_card(text)
             if "senal" in images:
-                telegram.send_photo(images["senal"], text)
+                telegram.send_photo(images["senal"], card)
             else:
-                telegram.send_message(text, markdown=False)
+                telegram.send_message(card, markdown=False)
+            card_id = getattr(telegram, "last_message_id", None)
             from msg_links import remember, signal_key
 
             remember(getattr(telegram, "links", None), signal_key(sig.get("pair"), sig.get("strategy_name"),
-                                                                  sig.get("timestamp")),
-                     getattr(telegram, "last_message_id", None))
+                                                                  sig.get("timestamp")), card_id)
+            if detail:  # segundo mensaje, como respuesta a la tarjeta: se puede ignorar
+                send_long = getattr(telegram, "send_long", None)
+                if send_long:
+                    send_long(detail, reply_to=card_id)
+                else:
+                    telegram.send_message(detail, markdown=False, reply_to=card_id)
         except Exception:
             log.exception("No se pudo enviar la señal por Telegram")
     sent = False

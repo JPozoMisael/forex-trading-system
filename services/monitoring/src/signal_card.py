@@ -1,0 +1,101 @@
+"""
+Tarjeta corta de cada señal (pedido del usuario el 2026-12-29: "me aburro de ver tanta información sobre las
+velas; quiero algo puntual, resumido y claro"). Unas 8-10 líneas con lo necesario para poner la orden y
+decidir. Va de pie del gráfico en Telegram y arriba del correo; el detalle completo (Bid/Ask, temporalidades,
+order blocks, Fibonacci, soportes…) va en un segundo mensaje de Telegram como respuesta y debajo en el correo.
+Todo se sigue guardando en signal_context para la revisión de febrero: esto solo cambia lo que se lee.
+"""
+from typing import Any, Dict, List, Optional
+
+import pandas as pd
+
+from charts import digits, display_name, move_text
+from msg_links import tag
+
+SIDE = {"buy": "COMPRA", "sell": "VENTA"}
+KIND = {"practica": "práctica", "prueba": "prueba", "practica_ob": "práctica OB", "ML_LightGBM": "modelo"}
+DETAIL_HINT = "📚 Detalle (temporalidades, order blocks, Fibonacci, soportes) en el mensaje de abajo."
+
+
+def _num(v) -> Optional[float]:
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+def _why(sig: Dict[str, Any], smc_an: Optional[Dict[str, Any]]) -> List[str]:
+    """Por qué en una línea, y lo que hay a favor y en contra según el análisis por temporalidad."""
+    strategy = sig.get("strategy_name") or ""
+    meta = sig.get("metadata") or {}
+    lines = []
+    if strategy == "practica_ob":
+        ob = meta.get("ob") or {}
+        lines.append(f"Por qué: order block {ob.get('dir', '')} sin tocar de 1 h"
+                     + (", a favor de la tendencia de 4 h" if meta.get("tendencia_h4") not in (None, "-") else "")
+                     + ".")
+    elif strategy == "prueba":
+        lines.append("Por qué: operación de prueba para revisar el circuito.")
+    elif _num(sig.get("confidence")) is not None:
+        conf = float(sig["confidence"]) * 100
+        lines.append(f"Por qué: el modelo da {conf:.0f} % de llegar al objetivo antes que al stop"
+                     + (" (no llega al umbral: es práctica)." if strategy == "practica" else "."))
+    if smc_an:
+        if smc_an.get("favor"):
+            lines.append("✅ A favor: " + ", ".join(smc_an["favor"][:3]))
+        if smc_an.get("contra"):
+            lines.append("⚠️ En contra: " + ", ".join(smc_an["contra"][:3]))
+    return lines
+
+
+def signal_card(sig: Dict[str, Any], ba: Optional[Dict[str, Any]] = None, smc_an: Optional[Dict[str, Any]] = None,
+                candles: Optional[pd.DataFrame] = None, marks: Optional[Dict[str, Any]] = None,
+                cuenta: Optional[str] = None, lot: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Las líneas de la tarjeta. `ba`: bidask.mt5_levels; `lot`: shared.fx.lot_for_risk con el saldo del usuario."""
+    pair = sig.get("pair") or ""
+    dg = digits(pair)
+    buy = str(sig.get("direction", "")).lower() == "buy"
+    limit = str(sig.get("order_type") or "market").lower() == "limit"
+    entry, sl, tp = _num(sig.get("entry_price")), _num(sig.get("stop_loss")), _num(sig.get("take_profit"))
+    head = [f"{tag(pair)} {SIDE['buy' if buy else 'sell']}{' LIMITADA' if limit else ''} · {display_name(pair)}"]
+    kind = KIND.get(sig.get("strategy_name") or "")
+    head[0] += (f" · {kind}" if kind else "") + (f" · {cuenta}" if cuenta else "")
+    lines = list(head)
+
+    if entry is not None:
+        first = f"Entrada {entry:.{dg}f}" + ("" if limit else " (a mercado)")
+        if sl is not None:
+            first += f" · Stop {sl:.{dg}f} ({move_text(pair, sl - entry, signed=True)})"
+        lines.append(first)
+        if tp is not None:
+            r = abs(tp - entry) / abs(entry - sl) if sl is not None and sl != entry else None
+            lines.append(f"Objetivo {tp:.{dg}f} ({move_text(pair, tp - entry, signed=True)}"
+                         + (f" · {r:.1f}R" if r else "") + ")")
+    if lot:
+        lines.append(f"Tu lote: {lot['lots']:.2f} · en el stop pierdes ~${lot['loss']:,.2f}" if lot["lots"] > 0 else
+                     f"Tu lote: no alcanza (0.01 perdería ${lot['loss_min']:,.2f}): mejor no tomarla.")
+
+    # Lo que hay que hacer en MetaTrader
+    if ba:
+        if ba.get("vence_mt5"):
+            lines.append(f"⌛ MT5: Vencimiento → {ba['vence_mt5']} (hora XM)")
+        for x in ba["niveles"]:
+            if x["linea"] != "ask" or ba["spread"] <= 0:
+                continue
+            if x["nombre"] == "Entrada" and limit:
+                lines.append(f"👁 Se activa con las velas en ≈ {x['velas']:.{dg}f} (línea Ask)")
+            elif x["nombre"] == "Stop":
+                lines.append(f"👁 El stop salta con las velas en ≈ {x['velas']:.{dg}f} (línea Ask)")
+        if ba.get("ancho") and ba.get("actual"):
+            lines.append(f"⚠️ Spread {ba['actual'] / ba['tipico']:.1f}× lo normal: mejor esperar a que baje.")
+    if marks:
+        if marks.get("alarma_mercado"):
+            lines.append("⚡ Alarma de mercado activa: movimiento o spread anormal en la última hora.")
+        for t in (marks.get("noticia_alta") or [])[:1]:
+            lines.append(f"📰 Noticia de impacto alto: {t}")
+
+    why = _why(sig, smc_an)
+    if why:
+        lines += [""] + why
+    if limit and entry is not None and candles is not None and not candles.empty:
+        close = float(candles["close"].iloc[-1])
+        if abs(close - entry) > 1e-12:
+            lines.append(f"Ahora {close:.{dg}f} · faltan {move_text(pair, abs(close - entry))} para la entrada.")
+    return lines

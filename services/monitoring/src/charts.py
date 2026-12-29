@@ -45,7 +45,7 @@ PAGE_MUTED = "#52514e"
 PAGE_RULE = "#e4e3df"
 FIB_RATIOS = (0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
 
-DPI = 170  # nitidez en pantallas de alta densidad (celular)
+DPI = 230  # 11 pulgadas × 230 = 2530 px: lo más nítido que Telegram muestra sin reducir la foto (máx. 2560 px)
 EMA_WARMUP = 200  # velas extra para que la EMA 200 ya esté estable en la ventana
 
 # Temporalidades del reporte: nombre para el usuario y cuántas velas se muestran

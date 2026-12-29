@@ -18,6 +18,27 @@ log = get_logger(__name__)
 
 MESSAGE_MAX = 4096  # límites de la API de Telegram
 CAPTION_MAX = 1024
+
+
+def split_message(text: str, limit: int = MESSAGE_MAX) -> List[str]:
+    """Partes de hasta `limit` caracteres cortando entre líneas (una línea más larga se corta a la fuerza)."""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if cur:
+                parts.append(cur)
+                cur = ""
+            parts.append(line[:limit])
+            line = line[limit:]
+        cand = f"{cur}\n{line}" if cur else line
+        if len(cand) > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = cand
+    if cur.strip():
+        parts.append(cur)
+    return parts
 ALBUM_MAX = 10
 
 
@@ -82,6 +103,13 @@ class TelegramNotifier:
         except Exception as e:
             log.error(f"Excepción al conectar con la API de Telegram: {e}")
             return False
+
+    def send_long(self, text: str, reply_to: Optional[int] = None) -> bool:
+        """Texto plano de cualquier largo: en partes de hasta MESSAGE_MAX, cortando por líneas."""
+        ok = True
+        for part in split_message(text, MESSAGE_MAX):
+            ok = self.send_message(part, markdown=False, reply_to=reply_to) and ok
+        return ok
 
     def send_photo(self, png: bytes, text: str, reply_to: Optional[int] = None) -> bool:
         """
