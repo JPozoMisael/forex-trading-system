@@ -159,6 +159,7 @@ class TelegramNotifier:
         conf = (sig.get("confidence") if sig.get("confidence") is not None else 1.0) * 100
 
         emoji_dir = "🟢 COMPRA (BUY)" if "BUY" in direction else "🔴 VENTA (SELL)"
+        from bidask import bid_ask_lines, mt5_levels
         from email_alerts import account_advice, lot_lines
 
         cuenta, motivo = account_advice(sig)
@@ -177,7 +178,8 @@ class TelegramNotifier:
             f"💵 *Precio Estimado:* `{price}`\n"
             f"🛑 *Stop Loss:* `{sl}`\n"
             f"{tps}\n"
-            + "".join(f"📦 {line}\n" for line in lot_lines(sig)) +
+            + "".join(f"📦 {line}\n" for line in lot_lines(sig))
+            + "".join(f"{line}\n" for line in bid_ask_lines(mt5_levels(sig))) +
             f"━━━━━━━━━━━━━━━━━━\n"
             f"⏳ _Enviado a Risk Manager para validación..._"
         )

@@ -264,7 +264,7 @@ def signal_analysis(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: 
 
 
 def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str, Any], gran: str,
-                smc_an: Optional[Dict[str, Any]] = None) -> bytes:
+                smc_an: Optional[Dict[str, Any]] = None, marks: Optional[List[Dict[str, Any]]] = None) -> bytes:
     df = full.tail(BARS)
     dg = digits(pair)
     buy = str(sig.get("direction", "")).lower() == "buy"
@@ -308,7 +308,15 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
 
     extra = [entry, lv["techo_24h"], lv["piso_24h"]] + [z["precio"] for z in lv["resistencias"] + lv["soportes"]]
     extra += [float(v) for v in (sl, tp) if isinstance(v, (int, float))] + [p for p, _ in targets]
+    extra += [m["precio"] for m in marks or []]
     fit_ylim(ax, df, extra)
+    # Bid/Ask: dónde tienen que estar las velas (Bid) para que se active la entrada o salte el stop
+    for m in marks or []:
+        ax.hlines(m["precio"], n - 0.5, n - 0.5 + future, color=TEXT_SECONDARY, linewidth=1.0,
+                  linestyles=(0, (1, 1.5)), zorder=6)
+        ax.annotate(m["texto"].format(p=f"{m['precio']:.{dg}f}"), xy=(n - 0.5, m["precio"]), xytext=(-3, 0),
+                    textcoords="offset points", ha="right", va="center", fontsize=7.5, color=TEXT_PRIMARY, zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=TEXT_SECONDARY, linewidth=0.6))
     n_obs = draw_smc(ax, smc_an, df.index, entry, *ax.get_ylim(), dg) if smc_an else 0
     # Anatomía de la última vela: cuerpo y mechas señalados
     last = df.iloc[-1]
@@ -443,19 +451,28 @@ def plot_guide() -> bytes:
 def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gran: str,
                        frames: Optional[Dict[str, pd.DataFrame]] = None,
                        smc_an: Optional[Dict[str, Any]] = None,
-                       smc_lines: Optional[List[str]] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
+                       smc_lines: Optional[List[str]] = None,
+                       live_spread: Optional[float] = None) -> Tuple[str, str, str, Dict[str, bytes]]:
     """
     (asunto, html, texto, imágenes) del correo de señal. Sin velas: el texto de siempre sin gráfico.
     `frames`: velas de las temporalidades mayores (CONTEXT_TFS) para la línea de tendencias.
     `smc_an` / `smc_lines`: análisis por temporalidad (signal_analysis); si está, reemplaza a la
     línea de tendencias y se dibuja en el gráfico.
+    `live_spread`: spread del último minuto en pips, para el bloque Bid/Ask (bidask.py).
     """
+    from bidask import bid_ask_lines, chart_marks, mt5_levels
     from email_alerts import signal_message
 
     subject, text = signal_message(sig)
     pair = sig.get("pair", "UNKNOWN")
     images: Dict[str, bytes] = {}
     extra: List[str] = []
+    ba = None
+    try:
+        ba = mt5_levels(sig, live_spread)
+        extra += bid_ask_lines(ba)
+    except Exception:
+        log.exception("No se pudo armar el bloque Bid/Ask; se envía sin él")
     extra += reference_lines(sig, candles)
     if smc_lines:
         extra += smc_lines
@@ -470,7 +487,7 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
         extra += (["", "GRÁFICO (ayuda para leerlo; el modelo no usa estos niveles):"]
                   + level_lines(pair, sig, lv) + candle_lines(pair, an))
         try:
-            images["senal"] = plot_signal(pair, candles, sig, lv, gran, smc_an)
+            images["senal"] = plot_signal(pair, candles, sig, lv, gran, smc_an, chart_marks(ba))
         except Exception:
             log.exception("No se pudo dibujar la señal; se envía sin gráfico")
     try:
@@ -497,12 +514,14 @@ que sí pesó está en "POR QUÉ".</p>
 
 
 def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = None,
-                       fetch: Optional[Callable] = None, telegram=None) -> bool:
+                       fetch: Optional[Callable] = None, telegram=None, quote: Optional[Callable] = None) -> bool:
     """
     Señal con gráfico por correo y, si se pasa `telegram`, también por Telegram
     (el gráfico de la señal con la misma explicación; la guía de velas solo va
     por correo). Si algo falla, el aviso en texto de siempre. Un canal que falla
     no impide el otro. Devuelve si salió el correo.
+    `quote(pair)` da el bid/ask actual; por defecto Dukascopy, salvo que se
+    inyecten las velas (`fetch`, en tests): ahí sin spread actual.
     """
     want_email = email is not None and settings.enable_email_signals
     want_tg = telegram is not None and settings.enable_telegram_signals
@@ -533,7 +552,10 @@ def send_signal_report(email, sig: Dict[str, Any], now: Optional[datetime] = Non
             smc_lines = analysis_lines(sig["pair"], smc_an, entry, TF_NAMES.get(gran.upper(), gran),
                                        by_rules=sig.get("strategy_name") == OB_PRACTICE_STRATEGY)
             save_context(sig, smc_an, smc_lines)
-        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines)
+        from bidask import live_spread_pips
+
+        live = live_spread_pips(sig["pair"], quote) if (quote or fetch is None) else None
+        subject, html, text, images = build_signal_email(sig, candles, gran, frames, smc_an, smc_lines, live)
     except Exception:
         log.exception("No se pudo armar el aviso de la señal; se envía el aviso en texto")
         for target in ([email] if want_email else []) + ([telegram] if want_tg else []):

@@ -145,8 +145,10 @@ class EmailNotifier:
         if not settings.enable_email_signals:
             return
 
+        from bidask import bid_ask_lines, mt5_levels
+
         subject, body = signal_message(sig)
-        self.send_message(subject, body)
+        self.send_message(subject, "\n".join([body] + bid_ask_lines(mt5_levels(sig))))
 
     def send_order_executed_alert(self, order: Dict[str, Any]):
         """Notificación cuando el Execution Engine envía la orden al broker."""
