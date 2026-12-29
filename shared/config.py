@@ -179,7 +179,9 @@ class Settings:
     enable_market_alarm: bool = _get_bool("ENABLE_MARKET_ALARM", "true")
     market_alarm_interval_min: int = int(os.getenv("MARKET_ALARM_INTERVAL_MIN", "5"))
     market_alarm_factor: float = float(os.getenv("MARKET_ALARM_FACTOR", "4"))
-    # Vigía de noticias: Claude marca los titulares nuevos de impacto alto (necesita ANTHROPIC_API_KEY)
+    # Vigía de noticias: marca los titulares nuevos de impacto alto. NEWS_ALERT_METHOD: auto (Claude si hay
+    # ANTHROPIC_API_KEY, si no palabras clave), claude o palabras (gratis, sin IA)
+    news_alert_method: str = os.getenv("NEWS_ALERT_METHOD", "auto")
     enable_news_alerts: bool = _get_bool("ENABLE_NEWS_ALERTS", "true")
     news_alert_interval_min: int = int(os.getenv("NEWS_ALERT_INTERVAL_MIN", "20"))
     news_alert_model: str = os.getenv("NEWS_ALERT_MODEL", os.getenv("NEWS_MODEL", "claude-opus-5-5"))

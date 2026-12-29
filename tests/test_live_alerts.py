@@ -179,3 +179,72 @@ def test_spread_only_alarms_have_longer_cooldown():
     # Un movimiento anormal sí se avisa aunque ya haya salido el aviso de spread
     la.run_market_round(bus, tg, _Watcher([move]), ["EUR_USD"], NOW, record=lambda *a: None)
     assert len(tg.sent) == 2
+
+
+def _h(t, fuente="cnbc.com"):
+    return {"titulo": t, "cuando": NOW, "fuente": fuente}
+
+
+def test_keywords_catch_real_events_and_skip_noise():
+    pairs = ["EUR_USD", "USD_JPY", "XAU_USD"]
+    heads = [_h("US launches airstrikes on Cuba"), _h("Fed strikes hawkish tone as inflation cools"),
+             _h("Japan's Ministry of Finance intervenes to support the yen"),
+             _h("EUR/USD technical analysis: bulls eye 1.0750"), _h("Retailers brace for price war"),
+             _h("Bombshell jobs report?"), _h("Yen holds steady as intervention risks counter USD strength"),
+             _h("Markets shrug off U.S. strike on Cuba")]
+    alerts = la.classify_keywords(heads, pairs)
+    assert [a["titulo"] for a in alerts] == ["US launches airstrikes on Cuba",
+                                             "Japan's Ministry of Finance intervenes to support the yen"]
+    assert [e["instrumento"] for e in alerts[0]["efectos"]] == ["XAU_USD"]  # conflicto: el oro, aunque no lo nombre
+    assert [e["instrumento"] for e in alerts[1]["efectos"]] == ["USD_JPY"]
+    assert all(e["direccion"] == "incierto" for a in alerts for e in a["efectos"])
+    assert "«airstrikes»" in alerts[0]["explicacion"]
+
+
+def test_keywords_dedupe_and_cap():
+    heads = [_h("Missile hits Kyiv", "cnbc.com"), _h("Missile hits Kyiv, officials say", "fxstreet.com")] + \
+            [_h(t) for t in ("Bank collapse sparks panic", "Earthquake hits Tokyo", "Coup in Niger",
+                             "Tsunami warning issued")]
+    alerts = la.classify_keywords(heads, ["EUR_USD"])
+    assert len(alerts) == la.MAX_KEYWORD_ALERTS
+    assert sum("Missile" in a["titulo"] for a in alerts) == 1  # la misma noticia de otra agencia no se repite
+
+
+def test_keyword_alert_text_and_round():
+    bus, tg = _Bus(), _Tg()
+    heads = [_h("US launches airstrikes on Cuba", "fxstreet.com"), _h("Stocks drift", "investing.com")]
+    alerts = la.run_news_round(bus, tg, ["XAU_USD", "EUR_USD"], NOW, fetch=lambda now, hours: heads,
+                               classify_fn=la.classify_keywords, record=lambda *a: None)
+    assert len(alerts) == 1
+    text = tg.sent[0]
+    assert "NOTICIA DE IMPACTO ALTO · US launches airstrikes on Cuba" in text
+    assert "palabras clave (sin IA)" in text and "estimación de Claude" not in text
+    assert "Titulares leídos de: fxstreet.com" in text and "investing.com" not in text
+    assert la.active_marks(bus, "XAU_USD")["noticia_alta"] == ["US launches airstrikes on Cuba"]
+
+
+def test_news_method(monkeypatch):
+    from types import SimpleNamespace
+
+    s = SimpleNamespace()
+    monkeypatch.setattr(la, "settings", s)
+    s.enable_news_alerts, s.anthropic_api_key = True, ""
+    for m, expected in [("auto", "palabras"), ("palabras", "palabras"), ("claude", None)]:
+        s.news_alert_method = m
+        assert la.news_method() == expected
+    s.anthropic_api_key = "x"
+    for m, expected in [("auto", "claude"), ("palabras", "palabras"), ("claude", "claude")]:
+        s.news_alert_method = m
+        assert la.news_method() == expected
+    s.enable_news_alerts = False
+    assert la.news_method() is None
+
+
+def test_keyword_category_not_repeated_within_ttl():
+    bus, tg = _Bus(), _Tg()
+    run = lambda heads: la.run_news_round(bus, tg, ["XAU_USD"], NOW, fetch=lambda now, hours: heads,
+                                          classify_fn=la.classify_keywords, record=lambda *a: None)
+    assert len(run([_h("US launches airstrikes on Cuba")])) == 1
+    assert run([_h("UK says it cannot support U.S. military strikes on Cuba")]) == []  # mismo tipo, 2 h
+    assert len(run([_h("Japan intervenes in currency market")])) == 1                   # otro tipo sí
+    assert len(tg.sent) == 2

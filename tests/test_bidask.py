@@ -57,3 +57,19 @@ def test_live_spread_from_quote_and_failures():
 def test_missing_prices_give_no_block():
     assert mt5_levels({"pair": "EUR_USD", "direction": "buy"}) is None
     assert bid_ask_lines(None) == [] and chart_marks(None) == []
+
+
+def test_limit_expiry_in_xm_server_time():
+    from bidask import mt5_expiry
+
+    # Invierno: XM = UTC+2 → 15:00 UTC (10:00 en Ecuador) son las 17:00 en MT5
+    assert mt5_expiry("2026-12-30T15:00:00+00:00") == "30.12.2026 17:00"
+    # Verano (horario de EE. UU.): UTC+3
+    assert mt5_expiry("2027-07-01T15:00:00") == "01.07.2027 18:00"
+    assert mt5_expiry(None) is None and mt5_expiry("no es fecha") is None
+    sig = dict(_sig(), expires_at="2026-12-30T15:00:00+00:00")
+    text = "\n".join(bid_ask_lines(mt5_levels(sig)))
+    assert "Vencimiento en MT5: Especificado → 30.12.2026 17:00" in text
+    # Orden a mercado: sin vencimiento
+    assert "Vencimiento" not in "\n".join(bid_ask_lines(mt5_levels(dict(_sig(order_type="market"),
+                                                                         expires_at="2026-12-30T15:00:00"))))

@@ -7,7 +7,8 @@ hacemos que el sistema se entere de este tipo de cosas?").
    veces más que lo normal de las últimas 24 h, o si el spread se disparó. Reacciona a cualquier causa
    (ataque, tuit, dato sorpresa) y antes que cualquier titular.
 2. VIGÍA DE NOTICIAS: cada NEWS_ALERT_INTERVAL_MIN min lee los titulares nuevos (las mismas fuentes RSS
-   del resumen diario) y Claude marca solo los de impacto alto fuera de calendario.
+   del resumen diario) y marca solo los de impacto alto fuera de calendario. Dos formas (NEWS_ALERT_METHOD):
+   Claude (con ANTHROPIC_API_KEY) o palabras clave (gratis, sin IA: más falsas alarmas y sin dirección).
 
 Las dos avisan por Telegram, quedan en risk_events y dejan una marca en Redis una hora (mercado) o dos
 (noticia). Las señales que salen con una marca activa lo dicen en su aviso y lo guardan en
@@ -16,6 +17,7 @@ salen peores. NADA de esto abre, cierra ni frena operaciones.
 """
 import hashlib
 import json
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -282,6 +284,85 @@ def classify(headlines: List[Dict[str, Any]], pairs: List[str], client=None) -> 
         return None
 
 
+# Vigía gratis por palabras clave (pedido del usuario el 2026-12-29 al no tener clave de la API).
+# Cada regla: (categoría, patrón). Palabras completas y frases concretas para evitar falsas alarmas
+# ("Fed strikes hawkish tone" no cuenta: solo "airstrike", "military strike", "strikes on ...").
+KEYWORD_RULES = [
+    ("conflicto armado", r"\bair ?strikes?\b|\bmilitary (strike|action|operation)s?\b|\bstrikes? (on|against)\b"
+                         r"|\bmissiles?\b|\bbomb(s|ed|ing|ings)?\b|\binvad(e|es|ed|ing)\b|\binvasion\b"
+                         r"|\bdeclares? war\b|\bwar (with|on|against)\b|\b(troops|warships?)\b|\battack(s|ed)? on\b"
+                         r"|\bnuclear (test|strike|weapon)s?\b|\bcoup\b|\bassassinat\w*|\bmartial law\b"
+                         r"|\bataque\b|\bbombarde\w*|\bguerra\b|\bmisil\w*"),
+    ("sanciones o aranceles", r"\b(new|impose[sd]?|imposing|announce[sd]?|slaps?|hikes?|raises?) (\w+ ){0,2}"
+                              r"(sanctions|tariffs)\b|\bsanctions on\b|\bembargo\b|\barancel\w*|\bsanciones\b"),
+    ("banco central fuera de calendario", r"\bemergency (rate|cut|hike|meeting|move)\w*|\bunscheduled\b"
+                                          r"|\bsurprise (rate|cut|hike)\w*|\bintervene[sd]?\b|\bintervention\b"
+                                          r"|\brate check\b|\bintervenci[oó]n\b"),
+    ("crisis financiera", r"\bbank (run|collapse|failure)s?\b|\bcollaps(e|es|ed|ing)\b|\bbankrupt\w*"
+                          r"|\bdebt default\b|\bdefaults? on\b|\bcircuit breakers?\b|\btrading halt\w*"
+                          r"|\bhalts? trading\b|\bquiebra\b"),
+    ("catástrofe", r"\bearthquake\b|\btsunami\b|\bpandemic\b|\bstate of emergency\b|\bterror\w*"
+                   r"|\bterremoto\b"),
+]
+# Frases que contienen una palabra clave pero no son un evento de impacto
+KEYWORD_EXCLUDE = (r"\bprice war\b|\bwar of words\b|\bcurrency war\b|\bwar chest\b|\btrade war (fears|talk)\b"
+                   r"|\bintervention (risk|fear|threat|warning|watch|talk|zone|level|concern|jitter)s?\b"
+                   r"|\bshrug\w* off\b")  # análisis o "el mercado lo ignora": no es la noticia en sí
+# Qué instrumento menciona el titular (sin dirección: eso no se puede saber por palabras)
+PAIR_HINTS = {
+    "EUR_USD": r"\becb\b|\beuro(zone|pe|pean)?\b|\blagarde\b|\bgerman\w*|\bfrance\b|\bfrench\b",
+    "GBP_USD": r"\bboe\b|\bbank of england\b|\buk\b|\bbritain\b|\bbritish\b|\bsterling\b|\bpound\b",
+    "USD_JPY": r"\bboj\b|\bbank of japan\b|\bjapan\w*|\byen\b|\btokyo\b",
+    "AUD_USD": r"\brba\b|\baustralia\w*|\baussie\b|\bchina\b|\bchinese\b",
+    "XAU_USD": r"\bgold\b|\boro\b",
+    "BTC_USD": r"\bbitcoin\b|\bcrypto\w*",
+}
+# En conflictos y catástrofes el oro suele moverse aunque el titular no lo nombre
+SAFE_HAVEN_CATEGORIES = {"conflicto armado", "catástrofe", "crisis financiera"}
+MAX_KEYWORD_ALERTS = 3   # por vuelta, para no llenar Telegram si una noticia sale en todas las fuentes
+
+
+def classify_keywords(headlines: List[Dict[str, Any]], pairs: List[str]) -> List[Dict[str, Any]]:
+    """Titulares con palabras de impacto alto, en el mismo formato que `classify` (sin IA, nunca falla)."""
+    out: List[Dict[str, Any]] = []
+    topics = set()
+    for h in headlines:
+        title = h["titulo"]
+        low = title.lower()
+        if re.search(KEYWORD_EXCLUDE, low):
+            continue
+        hit = next(((cat, m.group(0)) for cat, pat in KEYWORD_RULES for m in [re.search(pat, low)] if m), None)
+        if not hit:
+            continue
+        cat, word = hit
+        if (cat, word) in topics:
+            continue  # la misma noticia contada por otra agencia
+        topics.add((cat, word))
+        inst = [p for p in pairs if p in PAIR_HINTS and re.search(PAIR_HINTS[p], low)]
+        if cat in SAFE_HAVEN_CATEGORIES and "XAU_USD" in pairs and "XAU_USD" not in inst:
+            inst.append("XAU_USD")
+        out.append({"titulo": title,
+                    "explicacion": f"El titular contiene «{word}» ({cat}). Leído por palabras clave, sin IA: "
+                                   "puede ser una falsa alarma; ábrelo antes de decidir.",
+                    "efectos": [{"instrumento": p, "direccion": "incierto"} for p in inst],
+                    "metodo": "palabras", "categoria": cat, "fuente": h.get("fuente")})
+        if len(out) >= MAX_KEYWORD_ALERTS:
+            break
+    return out
+
+
+def news_method() -> Optional[str]:
+    """'claude', 'palabras' o None (vigía apagado). NEWS_ALERT_METHOD=auto usa Claude solo si hay clave."""
+    if not settings.enable_news_alerts:
+        return None
+    m = (settings.news_alert_method or "auto").strip().lower()
+    if m == "claude":
+        return "claude" if settings.anthropic_api_key else None
+    if m == "palabras":
+        return "palabras"
+    return "claude" if settings.anthropic_api_key else "palabras"
+
+
 def news_text(alert: Dict[str, Any], sources: List[str]) -> str:
     from charts import display_name
     from msg_links import tag
@@ -294,8 +375,10 @@ def news_text(alert: Dict[str, Any], sources: List[str]) -> str:
         alert["explicacion"],
         f"Podría mover: {effects}" if effects else "Podría mover: el mercado en general",
         f"Titulares leídos de: {', '.join(sorted(set(sources)))}" if sources else "",
-        "La dirección es una estimación de Claude: a veces pasa lo contrario (el 28/12 el oro bajó tras el "
-        "ataque a Cuba). El sistema no opera por noticias: solo marca las señales de las próximas 2 h.",
+        ("Aviso por palabras clave (sin IA): no sabe hacia dónde irá el precio. Si además salta la ⚡ alarma de "
+         "mercado, el mercado sí reaccionó." if alert.get("metodo") == "palabras" else
+         "La dirección es una estimación de Claude: a veces pasa lo contrario (el 28/12 el oro bajó tras el "
+         "ataque a Cuba).") + " El sistema no opera por noticias: solo marca las señales de las próximas 2 h.",
     ]).replace("\n\n", "\n").strip()
 
 
@@ -387,14 +470,22 @@ def run_news_round(bus, telegram, pairs: List[str], now: datetime, fetch: Option
     if not alerts:
         return []
     active = bus.get_json(KEY_NEWS) or []
+    sent = []
     for alert in alerts:
-        telegram.send_message(news_text(alert, [h["fuente"] for h in fresh]), markdown=False)
+        cat = alert.get("categoria")
+        if cat and any(n.get("categoria") == cat for n in active):
+            continue  # palabras clave: la misma clase de noticia ya se avisó en estas 2 h (otra agencia, otro ángulo)
+        sources = [alert["fuente"]] if alert.get("fuente") else [h["fuente"] for h in fresh]
+        telegram.send_message(news_text(alert, sources), markdown=False)
         record("news_alert", None, alert["titulo"], alert)
-        active.append({"titulo": alert["titulo"], "hora": now.isoformat(),
+        active.append({"titulo": alert["titulo"], "hora": now.isoformat(), "categoria": cat,
                        "instrumentos": [e["instrumento"] for e in alert.get("efectos", [])]})
+        sent.append(alert)
+    if not sent:
+        return []
     bus.set_json(KEY_NEWS, active[-10:], ttl_seconds=NEWS_TTL_S)
-    log.warning(f"📰 Vigía de noticias: {len(alerts)} de impacto alto entre {len(fresh)} titulares nuevos")
-    return alerts
+    log.warning(f"📰 Vigía de noticias: {len(sent)} de impacto alto entre {len(fresh)} titulares nuevos")
+    return sent
 
 
 def watched_pairs() -> List[str]:
@@ -407,11 +498,14 @@ def watched_pairs() -> List[str]:
 
 
 def live_alerts_loop(bus, telegram, should_stop: Callable[[], bool]):
-    """Hilo propio (bajar velas y llamar a Claude tarda): alarma de mercado y vigía de noticias a su ritmo."""
+    """Hilo propio (bajar velas y leer noticias tarda): alarma de mercado y vigía de noticias a su ritmo."""
     pairs = watched_pairs()
-    news_on = settings.enable_news_alerts and bool(settings.anthropic_api_key)
+    method = news_method()
+    news_on = method is not None
+    classify_fn = classify if method == "claude" else (lambda heads, ps: classify_keywords(heads, ps))
     log.info(f"Alarmas en tiempo real: mercado {'sí' if settings.enable_market_alarm else 'no'} "
-             f"(cada {settings.market_alarm_interval_min} min) · noticias {'sí' if news_on else 'no'} "
+             f"(cada {settings.market_alarm_interval_min} min) · noticias "
+             f"{('sí, con ' + ('Claude' if method == 'claude' else 'palabras clave')) if news_on else 'no'} "
              f"(cada {settings.news_alert_interval_min} min) · {', '.join(pairs)}")
     watcher = MarketWatcher()
     next_market = next_news = 0.0
@@ -427,7 +521,7 @@ def live_alerts_loop(bus, telegram, should_stop: Callable[[], bool]):
         if news_on and t >= next_news:
             next_news = t + settings.news_alert_interval_min * 60
             try:
-                run_news_round(bus, telegram, pairs, now)
+                run_news_round(bus, telegram, pairs, now, classify_fn=classify_fn)
             except Exception:
                 log.exception("Error en el vigía de noticias")
         for _ in range(30):
