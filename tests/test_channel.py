@@ -72,6 +72,25 @@ def test_event_texts_for_the_channel():
     send_event(tg, "risk", {"type": "limit_expired", "pair": "USD_JPY"}, reply_to=7)
     send_event(None, "risk", {"type": "limit_expired"}, reply_to=None)  # sin canal no hace nada
     assert tg.sent[0][2] == 7
+    send_event(tg, "risk", {"type": "limit_expired", "pair": "USD_JPY"}, reply_to=None)
+    assert len(tg.sent) == 1  # la señal no se publicó en el canal (anterior a él): no se avisa
+
+
+def test_expired_limit_replies_to_its_signal():
+    from msg_links import reply_for_event, signal_key
+    from shared.config import settings
+
+    store = _Store()
+    sig_ts = "2026-12-28T05:00:00+00:00"
+    store.set_json(signal_key("USD_JPY", "practica_ob", sig_ts), 55)
+    order = {"metadata": {"signal": {"pair": "USD_JPY", "strategy_name": "practica_ob", "timestamp": sig_ts}},
+             "pair": "USD_JPY", "strategy_name": "practica_ob"}
+    data = {"type": "limit_expired", "pair": "USD_JPY", "strategy": "execution-engine", "order_id": 72,
+            "timestamp": "2026-12-30T00:00:10+00:00"}
+    assert reply_for_event(settings.channel_risk_alerts, data, store, load_order=lambda oid: order) == 55
+    # Sin número de orden (rechazo del gestor de riesgo): por los datos de la señal, como antes
+    rej = {"type": "signal_rejected", "pair": "USD_JPY", "strategy": "practica_ob", "timestamp": sig_ts}
+    assert reply_for_event(settings.channel_risk_alerts, rej, store) == 55
 
 
 def test_build_channel_only_with_id(monkeypatch):

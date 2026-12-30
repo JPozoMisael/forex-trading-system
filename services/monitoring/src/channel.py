@@ -93,8 +93,11 @@ def event_text(kind: str, data: Dict[str, Any]) -> Optional[str]:
 
 
 def send_event(ch, kind: str, data: Dict[str, Any], reply_to: Optional[int]) -> None:
-    """Publica el aviso corto en el canal si corresponde. Nunca lanza."""
-    if ch is None:
+    """
+    Publica el aviso corto en el canal si corresponde. Nunca lanza. Solo si la señal se publicó en el canal
+    (`reply_to`): una señal de antes de crear el canal, o de cuando falló, no se conoce allí y el aviso confunde.
+    """
+    if ch is None or not reply_to:
         return
     try:
         text = event_text(kind, data)

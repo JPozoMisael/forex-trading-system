@@ -120,12 +120,14 @@ def reply_for_event(channel: str, data: Dict[str, Any], store, load_order=None) 
     from shared.config import settings
 
     try:
-        if channel == settings.channel_risk_alerts:
-            return recall(store, signal_key(data.get("pair"), data.get("strategy"), data.get("timestamp")))
-        if channel == settings.channel_orders_executed and data.get("order_id") is not None:
+        # Con número de orden (orden ejecutada, orden limitada vencida): la señal sale de la orden
+        if channel in (settings.channel_orders_executed, settings.channel_risk_alerts) and \
+                data.get("order_id") is not None:
             if load_order is None:
                 from trade_report import load_order
             return recall(store, order_signal_key(load_order(data["order_id"])))
+        if channel == settings.channel_risk_alerts:  # rechazo del gestor de riesgo: trae los datos de la señal
+            return recall(store, signal_key(data.get("pair"), data.get("strategy"), data.get("timestamp")))
     except Exception as e:
         log.warning(f"No se pudo buscar el mensaje de la señal para enlazar el aviso: {e}")
     return None

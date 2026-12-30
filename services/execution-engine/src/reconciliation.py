@@ -35,14 +35,14 @@ class OrderReconciliation:
         self.bus = bus or EventBus()
         self._alerted_orphans: Set[str] = set()
 
-    def _alert(self, alert_type: str, reason: str, pair: str = "N/A"):
+    def _alert(self, alert_type: str, reason: str, pair: str = "N/A", order_id=None):
         log.warning(f"⚠️ {reason}")
+        data = {"type": alert_type, "pair": pair, "strategy": "execution-engine", "reason": reason,
+                "timestamp": datetime.now(timezone.utc).isoformat()}
+        if order_id is not None:
+            data["order_id"] = order_id  # el monitoring lo usa para responder al mensaje de la señal
         try:
-            self.bus.publish(
-                settings.channel_risk_alerts,
-                {"type": alert_type, "pair": pair, "strategy": "execution-engine", "reason": reason,
-                 "timestamp": datetime.now(timezone.utc).isoformat()},
-            )
+            self.bus.publish(settings.channel_risk_alerts, data)
         except Exception:
             log.exception("No se pudo publicar la alerta")
 
@@ -88,7 +88,7 @@ class OrderReconciliation:
             if "cancel" in st:
                 self.repo.mark_failed(row["id"], OrderStatus.CANCELLED, st["cancel"])
                 self._alert("limit_expired", f"Orden limitada #{row['id']} ({row['pair']}, {row.get('strategy_name')}) "
-                                             f"cancelada: {st['cancel']}", row["pair"])
+                                             f"cancelada: {st['cancel']}", row["pair"], order_id=row["id"])
                 continue
             self.repo.mark_filled(row["id"], row["broker_ticket"], st["fill"], row["stop_loss"], row["take_profit"],
                                   row["volume_lots"], row["units"], opened_at=st["at"])
