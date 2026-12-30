@@ -21,7 +21,7 @@ from shared.logger import get_logger
 from shared.bus import EventBus
 from shared.models import OrderRequest
 
-from brokers import Broker, MT5Broker, SimulatedBroker
+from brokers import Broker, MinuteFeed, MT5Broker, SimulatedBroker
 from order_manager import OrderManager, OrderRepository
 from reconciliation import OrderReconciliation
 
@@ -42,7 +42,8 @@ def _handle_shutdown(signum, frame):
 
 def build_broker() -> Broker:
     if settings.dry_run:
-        return SimulatedBroker()
+        # Velas de 1 minuto: stop, objetivo y llenado de limitadas en 1–2 min (SIM_MINUTE_CANDLES)
+        return SimulatedBroker(minutes=MinuteFeed() if settings.sim_minute_candles else None)
     if settings.market_data_provider != "mt5":
         raise SystemExit(
             f"La ejecución real solo está implementada para MT5 (XM). Con MARKET_DATA_PROVIDER="

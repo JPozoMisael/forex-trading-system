@@ -86,6 +86,8 @@ class Settings:
     allow_live_trading: bool = _get_bool("ALLOW_LIVE_TRADING", "false")
     # Balance inicial de la cuenta simulada (solo DRY_RUN).
     sim_initial_balance: float = float(os.getenv("SIM_INITIAL_BALANCE", "10000"))
+    # Simulador: stop, objetivo y llenado de limitadas con velas de 1 minuto de Dukascopy (aviso en 1–2 min)
+    sim_minute_candles: bool = _get_bool("SIM_MINUTE_CANDLES", "true")
 
     # Proveedor de datos y ejecución: "mt5" (XM y cualquier broker MT5) u "oanda" (solo datos).
     market_data_provider: str = os.getenv("MARKET_DATA_PROVIDER", "mt5").lower()

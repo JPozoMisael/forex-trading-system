@@ -5,12 +5,14 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
-## 2026-12-30 (canal verificado al arrancar; comparación antes/después) · DESKTOP-QQ3KOCN
+## 2026-12-30 (canal verificado al arrancar; comparación antes/después; cierre simulado como en MT5) · DESKTOP-QQ3KOCN
 
 - Redeploy de las 00:20 UTC verificado: 3 modelos reentrenados (el volumen `/app/models` **sigue sin persistir**, P13; falta captura de Advanced → Mounts), "Práctica OB: 7 order blocks ya avisados", sistema UP.
 - El usuario sospechó que el vigía de noticias alteró lo que se opera. Revisado: las alarmas (Redis `alarm:*`) solo las lee monitoring; estrategia, riesgo y ejecución no las tocan. Nuevo `scripts/comparar_periodos.py` (solo lectura, correr en la terminal de Dokploy): señales, aprobadas, rechazos por motivo, activadas, vencidas, ganadoras, R medio y USD antes y después de un corte (por defecto 29/12 07:40 UTC, tramos iguales).
 - Señales llegan al bot y no al canal (permisos del bot correctos: Gestionar mensajes 3/3). Nuevo `check_channel` al arrancar monitoring: getChat + getChatMember del bot; si no puede publicar lo dice en el log y por el chat privado con el motivo (ID sin -100, no admin, sin permiso de publicar), sin el token. Cada señal publicada en el canal deja "publicada en el canal" en el log; si Telegram la rechaza, error y no se manda el resto.
 - **Causa encontrada:** en Dokploy `TELEGRAM_CHANNEL_ID=1005970880713` sin el signo menos (debe ser `-1005970880713`); `check_channel` ahora también detecta ese caso.
+- **Cierre de la simulación como en MT5 (CAMBIO DE MEDICIÓN desde el deploy del 2026-12-30):** el usuario vio en su MT5 que una operación de oro tocó el SL ~9:00 (Ecuador) y el sistema avisó el cierre ~13:00. Causas: el simulador medía SL/TP con el precio MEDIO de Dukascopy (en MT5 la compra se cierra con el BID) y solo con velas de 1 hora cerradas. Ahora `brokers._hit` usa la línea de MT5 (medio ∓ medio spread típico de XM, como ya hacía el llenado de limitadas) y `MinuteFeed` revisa con velas de 1 minuto de Dukascopy (caché, 1 descarga/min por par; si falla o la operación tiene > 10 días, velas de 1 hora). Aviso de cierre y de llenado en 1–2 min. `SIM_MINUTE_CANDLES=true` por defecto. **Para la revisión de febrero:** las operaciones cerradas antes y después de este deploy se midieron distinto (antes algo más favorables: el stop "se salvaba" por medio spread); compararlas por separado. Pendiente de coherencia: el seguimiento en sombra y `tp_reached` (TP1/TP3) siguen con precio medio y velas de 1 hora.
+- El usuario aclaró el objetivo: **capturar datos y perfeccionar el sistema, no operar**. No se conecta MT5 por ahora (la librería solo corre en Windows con el terminal de escritorio; la app de Android no sirve). Tiene cuenta real XM con bono de 30 USD: no se usa hasta la revisión de febrero.
 - **Siguiente paso:** corregir la variable, redeploy y leer el aviso/log del canal; correr `python scripts/comparar_periodos.py`.
 
 ## 2026-12-29 (pruebas de solidez para febrero; colores por instrumento y avisos enlazados) · DESKTOP-QQ3KOCN

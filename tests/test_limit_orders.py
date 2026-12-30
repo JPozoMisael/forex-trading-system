@@ -265,3 +265,105 @@ def test_aviso_de_senal_limitada_explica_la_espera():
     assert "LIMITADA" in subject and "práctica OB" in subject
     assert "order block alcista SIN TOCAR" in body and "ORDEN LIMITADA" in body and "Vence el" in body
     assert "confianza" not in body  # no es un modelo: no hay probabilidad que mostrar
+
+
+# ------------------------------------------------------------------ línea de MT5 y velas de 1 minuto (2026-12-30)
+
+def test_stop_y_objetivo_con_la_linea_de_mt5():
+    from brokers import _hit
+
+    half = 0.25  # oro: medio spread típico de XM (50 pips de 0.01)
+    # Compra: el precio medio bajó a 10 centavos del stop, pero el BID (medio − 0.25) sí lo tocó
+    assert _hit({"low": 3600.10, "high": 3610}, True, 3600.0, 3630.0, half) == ("sl", 3600.0)
+    # Compra: el medio pasó el objetivo por 10 centavos, pero el BID no llegó
+    assert _hit({"low": 3605, "high": 3630.10}, True, 3600.0, 3630.0, half) is None
+    assert _hit({"low": 3605, "high": 3630.30}, True, 3600.0, 3630.0, half) == ("tp", 3630.0)
+    # Venta: se cierra con el ASK (medio + 0.25)
+    assert _hit({"low": 3590, "high": 3629.80}, False, 3630.0, 3600.0, half) == ("sl", 3630.0)
+    assert _hit({"low": 3600.10, "high": 3620}, False, 3630.0, 3600.0, half) is None
+    # La vela del llenado de una limitada: solo cuenta el stop
+    assert _hit({"low": 3605, "high": 3640}, True, 3600.0, 3630.0, half, allow_tp=False) is None
+
+
+def _m1(start, rows):
+    import pandas as pd
+
+    idx = pd.date_range(start, periods=len(rows), freq="1min", tz="UTC")
+    return pd.DataFrame({"high": [h for _, h in rows], "low": [lo for lo, _ in rows]}, index=idx)
+
+
+def test_minute_feed_cachea_y_cae_a_velas_de_1_hora():
+    from brokers import MinuteFeed
+
+    now = [datetime(2026, 12, 30, 14, 10, tzinfo=UTC)]
+    calls = []
+
+    def fetch(pair, gran, start, end):
+        calls.append((pair, gran, start))
+        return _m1(datetime(2026, 12, 30, 14, 0), [(1.0840, 1.0850)] * 11)
+
+    feed = MinuteFeed(fetch=fetch, clock=lambda: now[0])
+    rows = feed.candles("EUR_USD", datetime(2026, 12, 30, 14, 5, tzinfo=UTC))
+    assert len(rows) == 6 and rows[0]["timestamp"] == datetime(2026, 12, 30, 14, 5, tzinfo=UTC)
+    assert calls[0][1] == "M1"
+    feed.candles("EUR_USD", datetime(2026, 12, 30, 14, 5, tzinfo=UTC))
+    assert len(calls) == 1                      # menos de 60 s: no vuelve a descargar
+    now[0] += timedelta(seconds=61)
+    feed.candles("EUR_USD", datetime(2026, 12, 30, 14, 5, tzinfo=UTC))
+    assert len(calls) == 2                      # pasó el minuto: descarga solo lo nuevo
+    # Operación de más de 10 días o Dukascopy caído: None (el simulador usa las velas de 1 hora)
+    assert feed.candles("EUR_USD", now[0] - timedelta(days=11)) is None
+
+    def broken(*a):
+        raise TimeoutError
+
+    assert MinuteFeed(fetch=broken, clock=lambda: now[0]).candles("XAU_USD", now[0] - timedelta(hours=1)) is None
+
+
+class _Feed:
+    def __init__(self, rows): self.rows, self.since = rows, None
+    def candles(self, pair, since):
+        self.since = since
+        return [r for r in self.rows if r["timestamp"] >= since] or None
+
+
+def _mrow(t, low, high):
+    return {"timestamp": t, "low": low, "high": high}
+
+
+def test_cierre_al_minuto_con_velas_de_1_minuto():
+    opened = datetime(2026, 12, 30, 2, 15, 30, tzinfo=UTC)
+    row = dict(id=9, pair="XAU_USD", direction="buy", entry_price=3610.0, stop_loss=3600.0, take_profit=3630.0,
+               units=1, volume_lots=0.01, opened_at=opened, metadata={"signal": {}})
+    m = lambda mi, low, high: _mrow(datetime(2026, 12, 30, 2, mi, tzinfo=UTC), low, high)
+    # El minuto de la entrada (02:15) tiene precios de antes: no cuenta. A las 02:40 el BID toca el stop
+    feed = _Feed([m(15, 3590, 3612), m(16, 3605, 3615), m(40, 3600.10, 3606)])
+    sim = SimulatedBroker(dsn="postgresql://nadie", minutes=feed)
+    sim._cursor = lambda: (_ for _ in ()).throw(AssertionError("no debe usar las velas de 1 hora"))
+    res = sim.closed_result(row)
+    assert res["exit_reason"] == "sl" and res["closed_at"] == datetime(2026, 12, 30, 2, 40, tzinfo=UTC)
+    # Sin velas de 1 minuto: las de 1 hora de la BD, también con el BID
+    sim = _sim(3610, [_mrow(datetime(2026, 12, 30, 3, tzinfo=UTC), 3600.10, 3606)])
+    sim.minutes = _Feed([])
+    assert sim.closed_result(row)["exit_reason"] == "sl"
+
+
+def test_limitada_se_llena_al_minuto_y_respeta_la_hora_del_llenado_viejo(monkeypatch):
+    import brokers
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(brokers, "settings", SimpleNamespace(candle_granularity="H1"))  # como en el servidor
+    # Señal de la vela de 10:00 (sale a las 11:00): se mira desde las 11:00 en velas de 1 minuto
+    feed = _Feed([_mrow(datetime(2026, 12, 10, 10, 30, tzinfo=UTC), 1.0840, 1.0850),
+                  _mrow(datetime(2026, 12, 10, 11, 7, tzinfo=UTC), 1.08455, 1.0852)])
+    sim = SimulatedBroker(dsn="postgresql://nadie", minutes=feed)
+    st = sim.limit_status(_working_row("2026-12-11T10:00:00Z"))
+    assert feed.since == datetime(2026, 12, 10, 11, tzinfo=UTC)
+    assert st == {"fill": 1.0850, "at": datetime(2026, 12, 10, 11, 7, tzinfo=UTC)}
+    # Llenada antes con velas de 1 hora (12:00 en punto): en toda esa hora solo cuenta el stop
+    fill = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    row = _working_row("2026-12-11T10:00:00Z", status="filled", opened_at=fill)
+    feed = _Feed([_mrow(fill + timedelta(minutes=30), 1.0846, 1.0895),
+                  _mrow(fill + timedelta(minutes=70), 1.0860, 1.0895)])
+    res = SimulatedBroker(dsn="postgresql://nadie", minutes=feed).closed_result(row)
+    assert res["exit_reason"] == "tp" and res["closed_at"] == fill + timedelta(minutes=70)

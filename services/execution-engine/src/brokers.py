@@ -12,13 +12,13 @@ reconciliación, snapshot de cuenta) no sabe contra cuál está operando.
 """
 import uuid
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Set
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
-from shared.config import settings
+from shared.config import GRANULARITY_MINUTES, settings
 from shared.fx import get_pip_size, instrument_costs, pnl_in_usd, simulated_symbol_spec
 from shared.logger import get_logger
 from shared.models import SIDE_STRATEGIES, AccountSummary, OrderRequest, OrderSide, SymbolSpec
@@ -151,18 +151,107 @@ class MT5Broker(Broker):
         self.client.disconnect()
 
 
+def _hit(c: Dict[str, Any], buy: bool, sl: float, tp: float, half_spread: float, allow_tp: bool = True):
+    """
+    ("sl"|"tp", precio) si la vela toca el stop o el objetivo con la línea que usa MT5, o None. Las velas son de
+    precio medio: una compra se cierra con el BID (medio − medio spread) y una venta con el ASK (medio + medio
+    spread). Stop y objetivo en la misma vela = stop (conservador).
+    """
+    if buy:
+        if c["low"] - half_spread <= sl:
+            return "sl", sl
+        if allow_tp and c["high"] - half_spread >= tp:
+            return "tp", tp
+    else:
+        if c["high"] + half_spread >= sl:
+            return "sl", sl
+        if allow_tp and c["low"] + half_spread <= tp:
+            return "tp", tp
+    return None
+
+
+class MinuteFeed:
+    """
+    Velas de 1 minuto recientes de Dukascopy (precio medio, incluida la que se está formando), por par y en
+    memoria, para que el simulador vea el stop, el objetivo y el llenado de una orden limitada en 1–2 minutos y
+    no al cerrar la vela de 1 hora. Como mucho una descarga por par cada `refresh_s`. Si Dukascopy falla o la
+    operación es más vieja que `max_days`, devuelve None y el simulador usa las velas de 1 hora de la BD.
+    """
+
+    def __init__(self, fetch: Optional[Callable] = None, refresh_s: int = 60, max_days: int = 10,
+                 clock: Optional[Callable[[], datetime]] = None):
+        self.fetch = fetch
+        self.refresh_s, self.max_days = refresh_s, max_days
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self._data: Dict[str, Any] = {}     # par -> DataFrame
+        self._from: Dict[str, datetime] = {}
+        self._at: Dict[str, datetime] = {}  # última descarga (o intento)
+
+    def _download(self, pair: str, start: datetime, end: datetime):
+        fetch = self.fetch
+        if fetch is None:
+            from shared.dukascopy import fetch_mid_candles as fetch
+        return fetch(pair, "M1", start, end)
+
+    def candles(self, pair: str, since: datetime) -> Optional[List[Dict[str, Any]]]:
+        import pandas as pd
+
+        now, since = self.clock(), _utc(since)
+        if now - since > timedelta(days=self.max_days):
+            return None
+        df, last = self._data.get(pair), self._at.get(pair)
+        stale = last is None or (now - last).total_seconds() >= self.refresh_s
+        try:
+            if df is None or since < self._from[pair]:
+                if last is not None and not stale:
+                    return None  # el intento anterior falló hace poco: no martillar a Dukascopy
+                self._at[pair] = now
+                df = self._download(pair, since - timedelta(minutes=1), now + timedelta(minutes=1))
+                if df is None or df.empty:
+                    return None
+                self._data[pair], self._from[pair] = df, since
+            elif stale:
+                self._at[pair] = now
+                new = self._download(pair, df.index[-1] - timedelta(minutes=2), now + timedelta(minutes=1))
+                if new is not None and not new.empty:
+                    df = pd.concat([df, new])
+                    df = df[~df.index.duplicated(keep="last")].sort_index()
+                    df = df[df.index >= now - timedelta(days=self.max_days)]
+                    self._data[pair] = df
+        except Exception as e:
+            log.warning(f"Simulador: sin velas de 1 minuto de {pair} ({type(e).__name__}); se usan las de 1 hora")
+            return None
+        df = df[df.index >= since]
+        if df.empty:
+            return None
+        return [{"timestamp": t.to_pydatetime(), "high": float(h), "low": float(lo)}
+                for t, h, lo in zip(df.index, df["high"], df["low"])]
+
+
 class SimulatedBroker(Broker):
     """
     Paper trading: ejecuta al último cierre de la BD (+ medio spread) y detecta
     SL/TP recorriendo las velas posteriores a la apertura (si en la misma vela
     se tocan ambos, se asume SL: criterio conservador). Cuenta en USD.
+    Stop y objetivo se miden con la línea de MT5 (bid en compras, ask en ventas: _hit), y con
+    `minutes` (MinuteFeed) en velas de 1 minuto; sin ellas, en las de 1 hora de la BD.
     """
 
     mode = "sim"
 
-    def __init__(self, dsn: Optional[str] = None):
+    def __init__(self, dsn: Optional[str] = None, minutes: Optional[MinuteFeed] = None):
         self.dsn = dsn or settings.postgres_dsn
         self._conn = None
+        self.minutes = minutes
+
+    def _minute_candles(self, pair: str, since: datetime) -> Optional[List[Dict[str, Any]]]:
+        if self.minutes is None:
+            return None
+        try:
+            return self.minutes.candles(pair, since)
+        except Exception:
+            log.exception("Simulador: fallaron las velas de 1 minuto; se usan las de 1 hora")
+            return None
 
     def _cursor(self):
         if self._conn is None or self._conn.closed:
@@ -275,13 +364,17 @@ class SimulatedBroker(Broker):
         sig = _signal_meta(row)
         since = _parse_ts(sig.get("timestamp")) or _utc(row.get("created_at") or datetime.now(timezone.utc))
         expires = _parse_ts(sig.get("expires_at"))
-        with self._cursor() as cur:
-            cur.execute(
-                "SELECT timestamp, high, low FROM candles WHERE pair = %s AND granularity = %s AND timestamp > %s "
-                "ORDER BY timestamp ASC;",
-                (row["pair"], settings.candle_granularity, since),
-            )
-            candles = cur.fetchall()
+        # La señal sale al cerrar su vela: en velas de 1 minuto se mira desde ese cierre
+        gran_min = GRANULARITY_MINUTES.get(settings.candle_granularity.upper(), 60)
+        candles = self._minute_candles(row["pair"], since + timedelta(minutes=gran_min))
+        if candles is None:
+            with self._cursor() as cur:
+                cur.execute(
+                    "SELECT timestamp, high, low FROM candles WHERE pair = %s AND granularity = %s AND timestamp > %s "
+                    "ORDER BY timestamp ASC;",
+                    (row["pair"], settings.candle_granularity, since),
+                )
+                candles = cur.fetchall()
         limit = float(row["entry_price"])
         half_spread = instrument_costs(row["pair"])["spread_pips"] * get_pip_size(row["pair"]) / 2
         buy = row["direction"] == OrderSide.BUY.value
@@ -298,28 +391,43 @@ class SimulatedBroker(Broker):
         return set()  # se determina vela a vela en closed_result()
 
     def closed_result(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        with self._cursor() as cur:
-            cur.execute(
-                """
-                SELECT timestamp, high, low FROM candles
-                WHERE pair = %s AND granularity = %s AND timestamp >= %s
-                ORDER BY timestamp ASC;
-                """,
-                (row["pair"], settings.candle_granularity, row["opened_at"]),
-            )
-            candles = cur.fetchall()
-
         is_buy = row["direction"] == OrderSide.BUY.value
         sl, tp = row["stop_loss"], row["take_profit"]
+        half_spread = instrument_costs(row["pair"])["spread_pips"] * get_pip_size(row["pair"]) / 2
+        opened = _utc(row["opened_at"])
         # Orden limitada: en la vela en que se llenó no se sabe si el objetivo llegó antes o después
         # de la entrada; solo cuenta el stop (criterio conservador, como SL y TP en la misma vela)
         limit_fill = _signal_meta(row).get("order_type") == "limit"
-        for c in candles:
-            first = limit_fill and _utc(c["timestamp"]) == _utc(row["opened_at"])
-            if is_buy:
-                hit = ("sl", sl) if c["low"] <= sl else ("tp", tp) if c["high"] >= tp and not first else None
+        candles = self._minute_candles(row["pair"], opened.replace(second=0, microsecond=0))
+        if candles is not None:
+            if limit_fill:
+                # Llenada con velas de 1 hora (antes de este cambio): la hora entera es "la vela del llenado"
+                hour_fill = opened.minute == 0 and opened.second == 0 and opened.microsecond == 0
+                guard_until = opened + (timedelta(hours=1) if hour_fill else timedelta(minutes=1))
             else:
-                hit = ("sl", sl) if c["high"] >= sl else ("tp", tp) if c["low"] <= tp and not first else None
+                # A mercado: desde el minuto siguiente al de la entrada (el de la entrada tiene precios de antes)
+                candles = [c for c in candles if _utc(c["timestamp"]) > opened.replace(second=0, microsecond=0)]
+                guard_until = opened
+        else:
+            with self._cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT timestamp, high, low FROM candles
+                    WHERE pair = %s AND granularity = %s AND timestamp >= %s
+                    ORDER BY timestamp ASC;
+                    """,
+                    (row["pair"], settings.candle_granularity, row["opened_at"]),
+                )
+                candles = cur.fetchall()
+            guard_until = None
+
+        for c in candles:
+            ts = _utc(c["timestamp"])
+            if guard_until is None:
+                first = limit_fill and ts == opened
+            else:
+                first = limit_fill and ts < guard_until
+            hit = _hit(c, is_buy, sl, tp, half_spread, allow_tp=not first)
             if hit:
                 reason, exit_price = hit
                 diff = exit_price - row["entry_price"] if is_buy else row["entry_price"] - exit_price
