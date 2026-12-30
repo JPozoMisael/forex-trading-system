@@ -354,6 +354,116 @@ def plot_signal(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str
     return to_png(fig)
 
 
+def signal_ob(sig: Dict[str, Any], smc_an: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    El order block de la señal: el de la práctica OB (metadata) o, para el modelo, el OB a favor donde entra
+    (smc_an["ob_favor"]). {dir, top, bottom, time, tf} o None.
+    """
+    meta = sig.get("metadata") or {}
+    ob = meta.get("ob") if isinstance(meta, dict) else None
+    if ob and all(k in ob for k in ("top", "bottom")):
+        return {"dir": ob.get("dir", ""), "top": float(ob["top"]), "bottom": float(ob["bottom"]),
+                "time": pd.Timestamp(ob["vela"]) if ob.get("vela") else None, "tf": "H1"}
+    if smc_an and smc_an.get("ob_favor"):
+        g, o = smc_an["ob_favor"]
+        return {"dir": o["dir"], "top": float(o["top"]), "bottom": float(o["bottom"]), "time": o.get("time"), "tf": g}
+    return None
+
+
+def nearest_zones(lv: Dict[str, Any], entry: float) -> List[Tuple[str, Dict[str, Any]]]:
+    """
+    El nivel más cercano por encima de la entrada (se llama resistencia: frena las subidas) y el más cercano
+    por debajo (soporte: frena las bajadas), vengan de la lista que vengan: un techo viejo que quedó por debajo
+    del precio ya funciona como piso.
+    """
+    zones = lv["resistencias"] + lv["soportes"]
+    above = min((z for z in zones if z["precio"] > entry), key=lambda z: z["precio"], default=None)
+    below = max((z for z in zones if z["precio"] < entry), key=lambda z: z["precio"], default=None)
+    return [x for x in (("resistencia", above), ("soporte", below)) if x[1]]
+
+
+def plot_signal_clean(pair: str, full: pd.DataFrame, sig: Dict[str, Any], lv: Dict[str, Any], gran: str,
+                      smc_an: Optional[Dict[str, Any]] = None, marks: Optional[List[Dict[str, Any]]] = None) -> bytes:
+    """
+    Gráfico LIMPIO de la señal (pedido del usuario el 2026-12-29: "solo quiero poder entender bien los gráficos"):
+    velas, EMA, entrada / stop / TP1-TP3, dónde se activa con el Ask, el order block de la señal y la resistencia
+    y el soporte más cercanos. Lo demás (Fibonacci, liquidez, todos los OB, anatomía de la vela) queda en el
+    gráfico de estudio del correo (plot_signal).
+    """
+    from smc import TF_SHORT
+
+    df = full.tail(BARS)
+    dg = digits(pair)
+    buy = str(sig.get("direction", "")).lower() == "buy"
+    entry = float(sig.get("entry_price") or lv["cierre"])
+    sl, tp = sig.get("stop_loss"), sig.get("take_profit")
+    n = len(df)
+    future = 14
+
+    fig, ax = new_figure(size=(11, 6.6))
+    zones = nearest_zones(lv, entry)
+    for kind, z in zones:
+        ax.axhline(z["precio"], color=ZONE_COLORS[kind], linewidth=1.2, alpha=0.7, zorder=1)
+        ax.annotate(f"{kind.capitalize()} {z['precio']:.{dg}f}", xy=(0, z["precio"]),
+                    xytext=(2, 3 if kind == "resistencia" else -3), textcoords="offset points",
+                    va="bottom" if kind == "resistencia" else "top", fontsize=8, color=ZONE_COLORS[kind],
+                    fontweight="bold", zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.15", facecolor=SURFACE, edgecolor="none", alpha=0.8))
+    draw_candles(ax, df)
+    draw_emas(ax, full, n)
+    targets = tp_levels(entry, sl, tp)
+    draw_position(ax, n - 0.5, n - 0.5 + future, pair, buy, entry,
+                  float(sl) if isinstance(sl, (int, float)) else None,
+                  float(tp) if isinstance(tp, (int, float)) else None,
+                  tp_name=f"TP2 ({targets[1][1]:.1f}R, cierra)" if targets else "Objetivo (TP)", show_rr=not targets)
+    for k in (0, 2) if targets else ():
+        p, r = targets[k]
+        ax.hlines(p, n - 0.5, n - 0.5 + future, color=UP, linewidth=1.3, linestyles=(0, (4, 2)), zorder=5)
+        ax.annotate(f"TP{k + 1} {p:.{dg}f} · {r:.1f}R", xy=(n - 0.5 + future, p), xytext=(0, 3 if buy else -3),
+                    textcoords="offset points", ha="right", va="bottom" if buy else "top", fontsize=8, color=UP,
+                    fontweight="bold", zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=UP, linewidth=0.6))
+    ob = signal_ob(sig, smc_an)
+    extra = [entry] + [z["precio"] for _, z in zones]
+    extra += [float(v) for v in (sl, tp) if isinstance(v, (int, float))] + [p for p, _ in targets]
+    extra += [m["precio"] for m in marks or []]
+    if ob:
+        extra += [ob["top"], ob["bottom"]]
+    fit_ylim(ax, df, extra, top_room=HEADER_ROOM)
+    if ob:
+        color = UP if ob["dir"] == "alcista" else DOWN
+        x0 = (max(int(df.index.searchsorted(ob["time"], side="right")) - 1, 0) if ob["time"] is not None else 0) - 0.5
+        ax.add_patch(plt.Rectangle((x0, ob["bottom"]), n - 0.5 - x0, ob["top"] - ob["bottom"], facecolor=color,
+                                   alpha=0.25, edgecolor=color, linewidth=1.6, zorder=1))
+        ax.annotate(f"Order block {TF_SHORT.get(ob['tf'], ob['tf'])} {ob['dir']} (la zona de la señal)",
+                    xy=(max(x0, 0) + 0.5, ob["top"] if buy else ob["bottom"]), xytext=(2, 4 if buy else -4),
+                    textcoords="offset points", va="bottom" if buy else "top", fontsize=8, color=color,
+                    fontweight="bold", zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=color, linewidth=0.6, alpha=0.92))
+    for m in marks or []:
+        ax.hlines(m["precio"], n - 0.5, n - 0.5 + future, color=TEXT_SECONDARY, linewidth=1.0,
+                  linestyles=(0, (1, 1.5)), zorder=6)
+        ax.annotate(m["texto"].format(p=f"{m['precio']:.{dg}f}"), xy=(n - 0.5, m["precio"]), xytext=(-3, 0),
+                    textcoords="offset points", ha="right", va="center", fontsize=8, color=TEXT_PRIMARY, zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor=SURFACE, edgecolor=TEXT_SECONDARY, linewidth=0.6))
+    ax.set_xlim(-1, n + future + 1)
+    time_ticks(ax, df.index, gran)
+    style_axes(ax)
+    price_tag(ax, df, pair)
+    instrument_band(fig, pair)
+    kind = {"practica": " · práctica", "practica_ob": " · práctica OB (orden limitada)"}.get(
+        sig.get("strategy_name") or "", "")
+    tf = TF_NAMES.get(gran.upper(), gran)
+    ax.set_title(f"{display_name(pair)} · velas de {tf} · señal de {'COMPRA' if buy else 'VENTA'}{kind}", loc="left",
+                 fontsize=11.5, color=TEXT_PRIMARY, pad=10)
+    fig.text(0.01, 0.015, f"Horas: {zona()}. Verde: hasta el TP2 (donde cierra el sistema); rojo: hasta el stop. "
+             "Rectángulo: el order block de la señal. Rojo/azul: resistencia y soporte más cercanos. "
+             "El gráfico de estudio (Fibonacci, liquidez, todos los order blocks) va en el correo.",
+             fontsize=7.6, color=TEXT_SECONDARY, wrap=True)
+    fig.subplots_adjust(left=0.03, right=0.9, top=0.92, bottom=0.09)
+    return to_png(fig)
+
+
 GUIDE = [
     ("Vela", "cada vela es 1 hora. Verde: cerró más arriba de donde abrió (subió). Naranja: cerró más abajo (bajó)."),
     ("Cuerpo", "la parte gruesa: de la apertura al cierre. Cuerpo grande = un lado dominó la hora."),
@@ -557,10 +667,16 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
         an = candle_anatomy(candles.iloc[-1], lv["atr"])
         extra += (["", "GRÁFICO (ayuda para leerlo; el modelo no usa estos niveles):"]
                   + level_lines(pair, sig, lv) + candle_lines(pair, an))
-        try:
-            images["senal"] = plot_signal(pair, candles, sig, lv, gran, smc_an, chart_marks(ba), chart_fib)
+        try:  # el limpio va a Telegram, al canal y arriba del correo
+            images["senal"] = plot_signal_clean(pair, candles, sig, lv, gran, smc_an, chart_marks(ba))
         except Exception:
-            log.exception("No se pudo dibujar la señal; se envía sin gráfico")
+            log.exception("No se pudo dibujar el gráfico limpio de la señal")
+        try:  # el de estudio (todo lo de antes) solo en el correo, con el detalle
+            images["estudio"] = plot_signal(pair, candles, sig, lv, gran, smc_an, chart_marks(ba), chart_fib)
+        except Exception:
+            log.exception("No se pudo dibujar el gráfico de estudio de la señal")
+        if "senal" not in images and "estudio" in images:
+            images["senal"] = images.pop("estudio")
     try:
         images["guia"] = plot_guide()
     except Exception:
@@ -575,9 +691,19 @@ def build_signal_email(sig: Dict[str, Any], candles: Optional[pd.DataFrame], gra
            if "senal" in images else "")
     guide_img = ('<img src="cid:guia" alt="Guía: partes de una vela, velas de rechazo, soporte y resistencia" '
                  'style="width:100%;max-width:900px">' if "guia" in images else "")
+    # Correo: tarjeta + gráfico limpio arriba; detalle + gráfico de estudio abajo
+    card_txt, detail_txt = split_card(text_full)
+    study = ('<img src="cid:estudio" alt="Gráfico de estudio: Fibonacci, liquidez y order blocks" '
+             'style="width:100%;max-width:900px">' if "estudio" in images else "")
+    pre = '<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;font-size:14px">{}</pre>'
+    body = pre.format(escape(card_txt)) + "\n" + img
+    if detail_txt:
+        body += ('\n<h3 style="font-size:15px">Detalle y gráfico de estudio</h3>\n' + pre.format(escape(detail_txt))
+                 + "\n" + study)
+    else:
+        body += "\n" + study
     html = f"""<html><body style="font-family:Arial,sans-serif;background:{PAGE_BG};color:{PAGE_TEXT}">
-<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;font-size:14px">{escape(text_full)}</pre>
-{img}
+{body}
 <h3 style="font-size:15px">Cómo leer el gráfico</h3>
 {guide_img}
 <ul style="font-size:13px;color:{PAGE_MUTED}">{guide_html}</ul>

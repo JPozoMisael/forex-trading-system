@@ -104,3 +104,20 @@ def test_context_is_short_and_does_not_repeat_the_card():
     assert "Spread ahora 0.7 pips" in text
     assert "TP1" not in text and "Stop" not in text and "Vencimiento" not in text  # eso ya está en la tarjeta
     assert context_lines({"pair": "EUR_USD"})[-1].startswith("📧")
+
+
+def test_clean_chart_zones_and_signal_ob():
+    from signal_chart import nearest_zones, signal_ob
+
+    lv = {"resistencias": [{"precio": 1.0635, "toques": 2}, {"precio": 1.0700, "toques": 1}],
+          "soportes": [{"precio": 1.0600, "toques": 3}]}
+    # Un techo viejo por debajo de la entrada cuenta como soporte (lo más cercano a cada lado)
+    assert nearest_zones(lv, 1.0669) == [("resistencia", {"precio": 1.0700, "toques": 1}),
+                                          ("soporte", {"precio": 1.0635, "toques": 2})]
+    assert nearest_zones({"resistencias": [], "soportes": []}, 1.0) == []
+    ob = signal_ob({"metadata": {"ob": {"dir": "bajista", "top": 1.06842, "bottom": 1.06692,
+                                        "vela": "2026-12-29T15:00:00+00:00"}}}, None)
+    assert ob["dir"] == "bajista" and ob["tf"] == "H1" and ob["time"].hour == 15
+    an = {"ob_favor": ("H4", {"dir": "alcista", "top": 2.0, "bottom": 1.0, "time": None})}
+    assert signal_ob({"metadata": {}}, an)["tf"] == "H4"
+    assert signal_ob({"metadata": {}}, None) is None
