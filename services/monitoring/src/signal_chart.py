@@ -839,9 +839,13 @@ def publish_to_channel(channel, sig, images, candles, smc_an, marks, live, fib) 
         ba = mt5_levels(sig, live)
         card = "\n".join(card_lines(sig, ba, smc_an, candles, marks, public=True))
         if "senal" in images:
-            channel.send_photo(images["senal"], card)
+            ok = channel.send_photo(images["senal"], card)
         else:
-            channel.send_message(card, markdown=False)
+            ok = channel.send_message(card, markdown=False)
+        if not ok:
+            log.error(f"La señal de {sig.get('pair')} NO se publicó en el canal (el motivo de Telegram está arriba)")
+            return
+        log.info(f"Señal de {sig.get('pair')} publicada en el canal de compañeros")
         card_id = getattr(channel, "last_message_id", None)
         remember(getattr(channel, "links", None),
                  signal_key(sig.get("pair"), sig.get("strategy_name"), sig.get("timestamp")), card_id)

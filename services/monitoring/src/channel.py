@@ -105,3 +105,67 @@ def send_event(ch, kind: str, data: Dict[str, Any], reply_to: Optional[int]) -> 
             ch.send_message(text, markdown=False, reply_to=reply_to)
     except Exception:
         log.exception("No se pudo publicar el aviso en el canal")
+
+
+def channel_problem(chat_id: str, chat: Optional[Dict[str, Any]], member: Optional[Dict[str, Any]],
+                    error: Optional[str]) -> Optional[str]:
+    """
+    Por qué el bot no podría publicar en el canal, o None si todo está bien. `chat`/`member`: respuestas de
+    getChat y getChatMember (el bot); `error`: la descripción de Telegram si alguna falló.
+    """
+    cid = str(chat_id).strip()
+    hint = ""
+    if cid.isdigit() and cid.startswith("100"):
+        hint = f" Al ID del canal le falta el signo menos: debe ser TELEGRAM_CHANNEL_ID=-{cid}."
+    elif cid.startswith("-") and not cid.startswith("-100"):
+        hint = (f" El ID del canal debe empezar con -100: prueba TELEGRAM_CHANNEL_ID=-100{cid[1:]} "
+                "(la dirección de Telegram Web muestra el número sin el 100).")
+    if error:
+        return f"Telegram respondió: {error}.{hint}"
+    if chat and chat.get("type") != "channel":
+        return f"El ID {cid} no es un canal sino un chat de tipo '{chat.get('type')}'.{hint}"
+    if member is not None:
+        if member.get("status") not in ("administrator", "creator"):
+            return "El bot no es administrador del canal: agrégalo como administrador con permiso de publicar."
+        if member.get("status") == "administrator" and member.get("can_post_messages") is False:
+            return "El bot es administrador pero sin permiso de publicar: actívalo en Gestionar mensajes → Publicar."
+    return None
+
+
+def check_channel(ch, notifier=None, http=None) -> Optional[str]:
+    """
+    Al arrancar: comprueba que el bot puede publicar en el canal. Si no, lo deja en el log y avisa por el chat
+    privado con el motivo (sin el token). Devuelve el problema o None. Nunca lanza.
+    """
+    if ch is None or not getattr(ch, "is_configured", False):
+        return None
+    try:
+        if http is None:
+            import requests as http
+        base = f"https://api.telegram.org/bot{ch.bot_token}"
+        chat = member = error = None
+        res = http.get(f"{base}/getChat", params={"chat_id": ch.chat_id}, timeout=8).json()
+        if res.get("ok"):
+            chat = res["result"]
+            bot_id = str(ch.bot_token).split(":", 1)[0]
+            res = http.get(f"{base}/getChatMember", params={"chat_id": ch.chat_id, "user_id": bot_id}, timeout=8).json()
+            if res.get("ok"):
+                member = res["result"]
+            else:
+                error = res.get("description") or "sin detalle"
+        else:
+            error = res.get("description") or "sin detalle"
+        problem = channel_problem(ch.chat_id, chat, member, error)
+    except Exception as e:
+        log.warning(f"No se pudo verificar el canal de Telegram (se intentará publicar igual): {type(e).__name__}")
+        return None
+    if problem is None:
+        log.info(f"Canal de Telegram verificado: «{chat.get('title', '')}», el bot puede publicar.")
+        return None
+    log.error(f"El canal de Telegram NO va a recibir señales: {problem}")
+    if notifier is not None:
+        try:
+            notifier.send_message(f"⚠️ Canal de compañeros: no puedo publicar allí.\n{problem}", markdown=False)
+        except Exception:
+            log.exception("No se pudo avisar del problema del canal")
+    return problem

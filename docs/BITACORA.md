@@ -5,6 +5,14 @@ Formato: fecha · equipo · qué se hizo · qué quedó pendiente / siguiente pa
 
 ---
 
+## 2026-12-30 (canal verificado al arrancar; comparación antes/después) · DESKTOP-QQ3KOCN
+
+- Redeploy de las 00:20 UTC verificado: 3 modelos reentrenados (el volumen `/app/models` **sigue sin persistir**, P13; falta captura de Advanced → Mounts), "Práctica OB: 7 order blocks ya avisados", sistema UP.
+- El usuario sospechó que el vigía de noticias alteró lo que se opera. Revisado: las alarmas (Redis `alarm:*`) solo las lee monitoring; estrategia, riesgo y ejecución no las tocan. Nuevo `scripts/comparar_periodos.py` (solo lectura, correr en la terminal de Dokploy): señales, aprobadas, rechazos por motivo, activadas, vencidas, ganadoras, R medio y USD antes y después de un corte (por defecto 29/12 07:40 UTC, tramos iguales).
+- Señales llegan al bot y no al canal (permisos del bot correctos: Gestionar mensajes 3/3). Nuevo `check_channel` al arrancar monitoring: getChat + getChatMember del bot; si no puede publicar lo dice en el log y por el chat privado con el motivo (ID sin -100, no admin, sin permiso de publicar), sin el token. Cada señal publicada en el canal deja "publicada en el canal" en el log; si Telegram la rechaza, error y no se manda el resto.
+- **Causa encontrada:** en Dokploy `TELEGRAM_CHANNEL_ID=1005970880713` sin el signo menos (debe ser `-1005970880713`); `check_channel` ahora también detecta ese caso.
+- **Siguiente paso:** corregir la variable, redeploy y leer el aviso/log del canal; correr `python scripts/comparar_periodos.py`.
+
 ## 2026-12-29 (pruebas de solidez para febrero; colores por instrumento y avisos enlazados) · DESKTOP-QQ3KOCN
 
 - Redeploy del 28/12 verificado: log sin duplicados, "CUENTA RECOMENDADA" en cada señal. Señal del **modelo** (52 %) VENTA XAU_USD abierta en simulación (0.03 lotes, 3616.64, SL 3649.31, TP 3567.63) y una práctica OB de oro llenada (3616.38). Dos prácticas OB (EUR_USD venta, USD_JPY compra) **rechazadas** por el cupo de 3 del grupo OB, pero el aviso decía "Enviada al gestor de riesgo" (no hay aviso de rechazo). Dos correos de señal fallaron ("Connection unexpectedly closed", 3 correos en 20 s); los de señal y de operación cerrada no se reintentan. **Pendiente de respuesta del usuario:** reintentos de correo y aviso de señal no abierta.

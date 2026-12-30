@@ -124,3 +124,56 @@ def test_signal_in_channel_has_no_personal_data(monkeypatch):
     assert "📧" not in ch.sent[2][1]
     from msg_links import recall, signal_key
     assert recall(ch.links, signal_key("USD_JPY", "practica_ob", sig["timestamp"])) == 101
+
+
+def test_channel_problem_explains_the_cause():
+    from channel import channel_problem
+
+    ok_chat = {"type": "channel", "title": "Trading_señales"}
+    admin = {"status": "administrator", "can_post_messages": True}
+    assert channel_problem("-1005970880713", ok_chat, admin, None) is None
+    p = channel_problem("-5970880713", None, None, "Bad Request: chat not found")
+    assert "chat not found" in p and "-1005970880713" in p
+    p = channel_problem("1005970880713", None, None, "Bad Request: chat not found")
+    assert "falta el signo menos" in p and "=-1005970880713" in p
+    assert "no es administrador" in channel_problem("-1005970880713", ok_chat, {"status": "left"}, None)
+    assert "sin permiso de publicar" in channel_problem(
+        "-1005970880713", ok_chat, {"status": "administrator", "can_post_messages": False}, None)
+    assert "no es un canal" in channel_problem("-1005970880713", {"type": "supergroup"}, admin, None)
+
+
+class _Resp:
+    def __init__(self, data):
+        self.data = data
+
+    def json(self):
+        return self.data
+
+
+class _Http:
+    def __init__(self, *answers):
+        self.answers, self.urls = list(answers), []
+
+    def get(self, url, params=None, timeout=None):
+        self.urls.append(url)
+        return _Resp(self.answers.pop(0))
+
+
+def test_check_channel_warns_privately_and_never_leaks_the_token():
+    from channel import check_channel
+
+    ch = SimpleNamespace(is_configured=True, bot_token="123:SECRETO", chat_id="-5970880713")
+    sent = []
+    priv = SimpleNamespace(send_message=lambda text, **kw: sent.append(text))
+    http = _Http({"ok": False, "description": "Bad Request: chat not found"})
+    problem = check_channel(ch, priv, http=http)
+    assert "chat not found" in problem and len(sent) == 1
+    assert "SECRETO" not in sent[0] and "-1005970880713" in sent[0]
+
+    sent.clear()
+    ch.chat_id = "-1005970880713"
+    http = _Http({"ok": True, "result": {"type": "channel", "title": "Trading_señales"}},
+                 {"ok": True, "result": {"status": "administrator", "can_post_messages": True}})
+    assert check_channel(ch, priv, http=http) is None and sent == []
+    assert "getChatMember" in http.urls[1]
+    assert check_channel(None, priv) is None

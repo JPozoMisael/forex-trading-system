@@ -25,7 +25,7 @@ from daily_report import due_slot, send_daily_report
 from trade_report import send_trade_report
 import live_alerts
 from msg_links import reply_for_event
-from channel import Fanout, build_channel, send_event
+from channel import Fanout, build_channel, check_channel, send_event
 from signal_chart import send_signal_report
 from weekly_balance import maybe_send_weekly_balance
 from retrain_job import maybe_start_retrain_exam
@@ -235,6 +235,7 @@ def main():
     health_thread.start()
     # Canal de compañeros (TELEGRAM_CHANNEL_ID): señales sin datos personales, su resultado y alarmas
     channel_tg = build_channel(bus)
+    check_channel(channel_tg, notifier)  # si no puede publicar, avisa por el chat privado con el motivo
     # Alarmas en tiempo real (mercado y noticias): hilo propio con su conexión y su notificador
     live_alerts.start(EventBus(), Fanout(TelegramNotifier(), build_channel(announce=False)), should_stop=lambda: not running)
 
